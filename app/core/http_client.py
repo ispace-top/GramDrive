@@ -28,11 +28,20 @@ def _is_bot_ready(settings: dict) -> bool:
 
 
 async def _stop_bot(app: FastAPI) -> None:
-    if not getattr(app.state, "bot_app", None):
+    bot_app = getattr(app.state, "bot_app", None)
+    if not bot_app:
         return
+
     logger.info("正在停止机器人...")
     try:
-        await app.state.bot_app.shutdown()
+        # 必须先停止 updater 与 application，再调用 shutdown，
+        # 否则 python-telegram-bot 会抛出 "This Application is still running!"。
+        updater = getattr(bot_app, "updater", None)
+        if updater and updater.running:
+            await updater.stop()
+        if bot_app.running:
+            await bot_app.stop()
+        await bot_app.shutdown()
         logger.info("机器人已关闭")
     except Exception as exc:
         logger.error("停止机器人时出错: %s", exc, exc_info=True)
