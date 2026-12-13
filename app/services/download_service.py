@@ -17,7 +17,7 @@ import httpx
 
 from .. import database
 from ..core.logging_config import get_logger
-from ..core.utils import ensure_unique_path, safe_join, sanitize_filename
+from ..core.utils import ensure_unique_path, is_local_source, safe_join, sanitize_filename
 from ..events import BroadcastEventBus, file_update_queue
 from ..services.telegram_service import CHUNK_SIZE_BYTES, TelegramService
 
@@ -245,26 +245,24 @@ class DownloadService:
 
             with open(local_filepath, "wb") as handle:
                 for source in sources:
-                    async with client.stream("GET", source, follow_redirects=True) as response:
-                        response.raise_for_status()
-                        async for chunk in response.aiter_bytes(64 * 1024):
-                            handle.write(chunk)
-                            downloaded += len(chunk)
+                    async for chunk in self._iter_source(source, client):
+                        handle.write(chunk)
+                        downloaded += len(chunk)
 
-                            now = time.time()
-                            if now - last_update >= 1:
-                                speed = downloaded / max(now - started_at, 0.001) / 1024 / 1024
-                                await self._publish_progress(
-                                    task_id,
-                                    file_id,
-                                    filename,
-                                    status="downloading",
-                                    downloaded=downloaded,
-                                    total_size=total_size,
-                                    progress=(downloaded / total_size) if total_size else 0,
-                                    speed=speed,
-                                )
-                                last_update = now
+                        now = time.time()
+                        if now - last_update >= 1:
+                            speed = downloaded / max(now - started_at, 0.001) / 1024 / 1024
+                            await self._publish_progress(
+                                task_id,
+                                file_id,
+                                filename,
+                                status="downloading",
+                                downloaded=downloaded,
+                                total_size=total_size,
+                                progress=(downloaded / total_size) if total_size else 0,
+                                speed=speed,
+                            )
+                            last_update = now
 
             actual_size = os.path.getsize(local_filepath)
             if total_size and actual_size != total_size:
@@ -310,6 +308,25 @@ class DownloadService:
                     os.remove(local_filepath)
                 except OSError as exc:
                     logger.warning("【下载服务】清理未完成文件失败: %s", exc)
+
+    @staticmethod
+    async def _iter_source(source: str, client: httpx.AsyncClient):
+        """按块读取 HTTP 或 Local Bot API Server 的本地文件。"""
+        if is_local_source(source):
+            if not os.path.isfile(source):
+                raise FileNotFoundError(f"本地文件不存在: {source}")
+            with open(source, "rb") as handle:
+                while True:
+                    chunk = handle.read(64 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            return
+
+        async with client.stream("GET", source, follow_redirects=True) as response:
+            response.raise_for_status()
+            async for chunk in response.aiter_bytes(64 * 1024):
+                yield chunk
 
     async def _mark_failed(
         self,

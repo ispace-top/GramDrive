@@ -621,6 +621,50 @@ curl -N -b cookies.txt http://127.0.0.1:8000/api/file-updates
 
 ---
 
+## 可选：Local Bot API Server（支持大文件转发）
+
+默认使用 Telegram 官方 Bot API，`getFile` 只能下载约 **20MB** 的文件。若需要自动下载/分享更大的转发文件，可以额外启动一个 **Local Bot API Server**（`--local` 模式），支持最大约 **2GB**。
+
+> 这需要 Telegram 账号的 **API ID / API Hash**（从 <https://my.telegram.org/apps> 创建），不是 Bot Token。API ID/Hash 属于敏感凭证，不要提交到仓库。
+
+### 部署
+
+1. 在 [my.telegram.org/apps](https://my.telegram.org/apps) 创建应用，获取 `api_id` 和 `api_hash`；
+2. 在 `.env` 中添加：
+
+```bash
+TELEGRAM_API_ID=123456
+TELEGRAM_API_HASH=your_api_hash
+```
+
+3. 使用本地 Bot API 覆盖文件启动：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+```
+
+Compose 会额外启动 `telegram-bot-api` 容器，并让两个容器共享 `telegram-bot-api-data` 卷：
+
+- Local Bot API Server 将文件写入 `/var/lib/telegram-bot-api`；
+- GramDrive 以只读方式挂载同一路径，直接读取大文件；
+- `telegram-bot-api` 的 8081 端口**不会**暴露到宿主机。
+
+### 验证
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml ps
+docker logs -f gramdrive-bot-api
+```
+
+向 Bot 私聊转发一个大于 20MB 的视频，Bot 应登记并自动下载；`/d/{short_id}` 也可以正常下载。
+
+### 注意
+
+- Local Bot API Server 需要能访问 Telegram 数据中心，首次下载大文件会先落到共享卷，再由 GramDrive 复制到 `DOWNLOADS`；
+- 单文件上限默认 2GB，可通过 `TELEGRAM_LOCAL_MAX_FILE_SIZE` 调整；
+- 不再需要 20MB 限制提示，但 Bot API 云模式仍保持该限制；
+- 不使用本地服务器时，保持原来的 `docker-compose.yml` 即可。
+
 ## 反向代理与运维
 
 ### Nginx 示例
@@ -774,6 +818,12 @@ locust -f scripts/locustfile.py --host http://127.0.0.1:8000
 4. 提交信息使用中文并遵循 Conventional Commits（`fix:`、`feat:`、`docs:` 等）。
 
 ---
+
+## 1.1.0 新功能
+
+- 新增 **Local Bot API Server（`--local`）** 支持，可下载并自动缓存最大约 2GB 的转发文件。
+- GramDrive 可直接读取共享卷中的本地文件，支持直链服务、Range、缩略图与自动下载。
+- 新增 `docker-compose.local.yml` 覆盖文件；官方 Bot API 模式保持 20MB 限制和提示。
 
 ## 1.0.1 修复
 

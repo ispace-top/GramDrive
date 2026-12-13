@@ -7,6 +7,7 @@ from telegram import Update
 from telegram.ext import Application, ContextTypes, MessageHandler, filters
 
 from . import database
+from .core.config import get_telegram_endpoint_config
 from .core.logging_config import get_logger
 from .events import build_file_event, file_update_queue
 from .services.telegram_service import get_telegram_service
@@ -108,17 +109,25 @@ async def handle_new_file(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         file_size = file_obj.file_size or 0
         file_size_mb = file_size / 1024 / 1024
 
-        if file_size > BOT_API_DOWNLOAD_LIMIT_BYTES:
+        endpoint = get_telegram_endpoint_config()
+        max_size = (
+            endpoint["local_max_size"]
+            if endpoint["local_mode"]
+            else BOT_API_DOWNLOAD_LIMIT_BYTES
+        )
+        if file_size > max_size:
+            limit_label = "本地 Bot API 约 2GB" if endpoint["local_mode"] else "Telegram Bot API 约 20MB"
             logger.warning(
-                "【Bot】文件 %.2fMB 超过 Bot API 约 20MB 下载限制，跳过登记: %s。"
+                "【Bot】文件 %.2fMB 超过 %s 下载限制，跳过登记: %s。"
                 "请通过网页或 PicGo 上传，应用会自动分块。",
                 file_size_mb,
+                limit_label,
                 file_name,
             )
             if message.chat.type == "private":
                 try:
                     await message.reply_text(
-                        "这个文件超过 Telegram Bot API 约 20MB 的下载限制，已跳过。"
+                        f"这个文件超过 {limit_label} 的下载限制，已跳过。"
                         "请通过 GramDrive 网页或 PicGo 上传，应用会自动分块存储。"
                     )
                 except Exception as exc:
@@ -235,7 +244,15 @@ def create_bot_app(settings: dict) -> Application:
         logger.warning("BOT_TOKEN 未配置，机器人功能将不可用")
         raise ValueError("BOT_TOKEN not configured.")
 
-    application = Application.builder().token(bot_token).build()
+    endpoint = get_telegram_endpoint_config()
+    builder = Application.builder().token(bot_token)
+    if endpoint["api_base"]:
+        builder = builder.base_url(endpoint["api_base"])
+    if endpoint["file_base"]:
+        builder = builder.base_file_url(endpoint["file_base"])
+    if endpoint["local_mode"]:
+        builder = builder.local_mode(True)
+    application = builder.build()
     application.bot_data["settings"] = settings
 
     # --- 添加处理器 ---

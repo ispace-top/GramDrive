@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from .. import database
 from ..core.http_client import get_http_client
 from ..core.logging_config import get_logger
-from ..core.utils import safe_join
+from ..core.utils import is_local_source, safe_join
 from ..services.telegram_service import CHUNK_SIZE_BYTES, get_telegram_service
 from ..services.thumbnail_service import get_thumbnail_service, normalize_size
 from .common import http_error
@@ -79,6 +79,9 @@ async def get_thumbnail(
         download_url = await telegram_service.get_download_url(real_file_id)
         if not download_url:
             raise http_error(404, "无法获取文件下载链接", code="download_url_failed")
+        if is_local_source(download_url):
+            local_file_path = download_url
+            download_url = None
 
     thumbnail_data = await thumbnail_service.generate_thumbnail(
         file_meta["file_id"],

@@ -512,6 +512,49 @@ Tags are lower-cased; letters, digits, `_`, `-`, Chinese and spaces; 1-32 chars.
 
 ---
 
+## Optional: Local Bot API Server (large forwarded files)
+
+The official Bot API limits `getFile` downloads to about **20MB**. To auto-download and share larger forwarded files, run a **Local Bot API Server** in `--local` mode, which supports up to about **2GB**.
+
+> This requires a Telegram account **API ID / API hash** from <https://my.telegram.org/apps>, not the bot token. Keep them secret and out of the repository.
+
+### Deployment
+
+1. Create an application at [my.telegram.org/apps](https://my.telegram.org/apps) and copy `api_id` / `api_hash`;
+2. Add them to `.env`:
+
+```bash
+TELEGRAM_API_ID=123456
+TELEGRAM_API_HASH=your_api_hash
+```
+
+3. Start with the local override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+```
+
+The override starts a `telegram-bot-api` container and shares the `telegram-bot-api-data` volume:
+
+- the local Bot API server writes files to `/var/lib/telegram-bot-api`;
+- GramDrive mounts the same path read-only and serves/downloads large files directly;
+- port 8081 is **not** published to the host.
+
+### Verify
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml ps
+docker logs -f gramdrive-bot-api
+```
+
+Forward a video larger than 20MB to the bot; it should be registered and auto-downloaded, and `/d/{short_id}` should work.
+
+### Notes
+
+- The local server must reach Telegram data centers; large files land in the shared volume first, then GramDrive copies them into `DOWNLOADS`;
+- Default per-file limit is 2GB, configurable via `TELEGRAM_LOCAL_MAX_FILE_SIZE`;
+- The official Bot API mode still enforces the ~20MB download limit.
+
 ## Reverse Proxy & Operations
 
 ### Nginx
@@ -655,6 +698,12 @@ Before committing:
 4. Use Conventional Commits (`fix:`, `feat:`, `docs:`…).
 
 ---
+
+## What's New in 1.1.0
+
+- Added **Local Bot API Server (`--local`)** support for forwarded files up to about 2GB.
+- GramDrive can read shared-volume local files directly, including direct serving, Range, thumbnails and auto-download.
+- Added `docker-compose.local.yml`; official Bot API mode keeps the 20MB limit and explanation.
 
 ## What's New in 1.0.1
 

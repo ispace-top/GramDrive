@@ -57,6 +57,13 @@ class Settings(BaseSettings):
     BASE_URL: str = "http://127.0.0.1:8000"
     MODE: str = "p"
     FILE_ROUTE: str = "/d/"
+    # 可选：Telegram Local Bot API Server（--local）
+    TELEGRAM_API_BASE: str | None = None
+    TELEGRAM_FILE_BASE: str | None = None
+    TELEGRAM_LOCAL_MODE: bool = False
+    TELEGRAM_LOCAL_FILE_ROOT: str | None = None
+    TELEGRAM_LOCAL_FILE_MOUNT: str | None = None
+    TELEGRAM_LOCAL_MAX_FILE_SIZE: int = 2 * 1024 * 1024 * 1024
 
 
 @lru_cache
@@ -138,3 +145,31 @@ def has_password_configured(settings: dict[str, Any] | None = None) -> bool:
     """是否已配置访问密码。"""
     current = settings if settings is not None else get_app_settings()
     return bool((current.get("PASS_WORD") or "").strip())
+
+
+def get_telegram_endpoint_config() -> dict[str, Any]:
+    """返回 Telegram Bot API 端点配置。
+
+    默认使用官方云 API；设置 ``TELEGRAM_LOCAL_MODE=true`` 后切换到
+    Local Bot API Server，并允许读取服务器本地文件（最大默认 2GB）。
+    """
+    env = get_settings()
+    local_mode = bool(env.TELEGRAM_LOCAL_MODE)
+
+    api_base = (env.TELEGRAM_API_BASE or "").strip() or None
+    file_base = (env.TELEGRAM_FILE_BASE or "").strip() or None
+    if local_mode:
+        api_base = api_base or "http://127.0.0.1:8081/bot"
+        file_base = file_base or "http://127.0.0.1:8081/file/bot"
+
+    local_root = (env.TELEGRAM_LOCAL_FILE_ROOT or "").strip() or None
+    local_mount = (env.TELEGRAM_LOCAL_FILE_MOUNT or "").strip() or None
+
+    return {
+        "api_base": api_base,
+        "file_base": file_base,
+        "local_mode": local_mode,
+        "local_file_root": local_root,
+        "local_file_mount": local_mount or local_root,
+        "local_max_size": int(env.TELEGRAM_LOCAL_MAX_FILE_SIZE or 2 * 1024 * 1024 * 1024),
+    }

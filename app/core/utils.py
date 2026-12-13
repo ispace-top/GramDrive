@@ -152,3 +152,8 @@ def format_size(size_in_bytes: int | float | None) -> str:
 def is_placeholder_path(local_path: str | None) -> bool:
     """判断数据库中的 ``local_path`` 是否为下载状态占位符。"""
     return bool(local_path) and local_path.startswith("__")
+
+
+def is_local_source(source: str | None) -> bool:
+    """判断下载源是否为本地文件路径（而非 HTTP URL）。"""
+    return bool(source) and not source.startswith(("http://", "https://")) and os.path.isabs(source)

@@ -1,0 +1,28 @@
+services:
+  telegram-bot-api:
+    image: aiogram/telegram-bot-api:latest
+    container_name: gramdrive-bot-api
+    restart: unless-stopped
+    command:
+      - "--api-id=${TELEGRAM_API_ID:?请在 .env 中设置 TELEGRAM_API_ID}"
+      - "--api-hash=${TELEGRAM_API_HASH:?请在 .env 中设置 TELEGRAM_API_HASH}"
+      - "--local"
+      - "--http-port=8081"
+      - "--dir=/var/lib/telegram-bot-api"
+    volumes:
+      - telegram-bot-api-data:/var/lib/telegram-bot-api
+
+  gramdrive:
+    depends_on:
+      - telegram-bot-api
+    environment:
+      - TELEGRAM_API_BASE=http://telegram-bot-api:8081/bot
+      - TELEGRAM_FILE_BASE=http://telegram-bot-api:8081/file/bot
+      - TELEGRAM_LOCAL_MODE=true
+      - TELEGRAM_LOCAL_FILE_ROOT=/var/lib/telegram-bot-api
+      - TELEGRAM_LOCAL_FILE_MOUNT=/var/lib/telegram-bot-api
+    volumes:
+      - telegram-bot-api-data:/var/lib/telegram-bot-api:ro
+
+volumes:
+  telegram-bot-api-data:

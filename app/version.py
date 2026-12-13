@@ -1,6 +1,6 @@
 """GramDrive 版本信息（项目内唯一版本来源）。"""
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"
 __author__ = "ispace"
 __email__ = "kindom162@gmail.com"
 __github__ = "https://github.com/ispace-top"
@@ -10,6 +10,15 @@ __description__ = "基于 Telegram 的私有云存储与媒体中心"
 
 # 版本历史（仅保留里程碑版本）
 VERSION_HISTORY = [
+    {
+        "version": "1.1.0",
+        "date": "2026-12",
+        "changes": [
+            "新增 Local Bot API Server（--local）支持，可下载并缓存最大约 2GB 的转发文件",
+            "支持共享卷本地文件直链、Range、缩略图与自动下载",
+            "新增 docker-compose.local.yml，官方 Bot API 模式保持 20MB 限制提示",
+        ],
+    },
     {
         "version": "1.0.1",
         "date": "2026-12",

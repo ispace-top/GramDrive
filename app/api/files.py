@@ -16,6 +16,7 @@ from ..core.http_client import get_http_client
 from ..core.logging_config import get_logger
 from ..core.utils import (
     RangeNotSatisfiable,
+    is_local_source,
     parse_range_header,
     safe_join,
     sanitize_filename,
@@ -155,6 +156,19 @@ async def serve_local_file(
     )
 
 
+async def _stream_local_sources(sources: list[str]):
+    """按顺序流式输出多个本地文件（Local Bot API Server 的分块文件）。"""
+    for source in sources:
+        if not os.path.isfile(source):
+            raise FileNotFoundError(f"本地分块文件不存在: {source}")
+        with open(source, "rb") as handle:
+            while True:
+                chunk = handle.read(64 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+
+
 async def _stream_sources(
     sources: list[str], client: httpx.AsyncClient, byte_range: tuple[int, int] | None = None
 ):
@@ -203,6 +217,16 @@ async def serve_file(
 
     headers = _base_headers(filename, force_download)
     range_header = request.headers.get("Range")
+
+    # Local Bot API Server：直接提供服务器共享卷中的文件
+    if len(sources) == 1 and is_local_source(sources[0]):
+        return await serve_local_file(
+            sources[0], filename, request, force_download
+        )
+
+    if len(sources) > 1 and all(is_local_source(source) for source in sources):
+        headers = _base_headers(filename, force_download, filesize)
+        return StreamingResponse(_stream_local_sources(sources), headers=headers)
 
     # 分块文件：无法随机定位，忽略 Range 但内容仍完整
     if len(sources) > 1:
