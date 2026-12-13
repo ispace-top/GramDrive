@@ -1,5 +1,18 @@
 document.addEventListener('DOMContentLoaded', () => {
     // --- HTML 转义：文件名等数据来自外部频道，插入 DOM 前必须转义 ---
+    const formatFileSize = (bytes) => {
+        const value = Number(bytes) || 0;
+        if (value < 1024) return `${Math.round(value)} B`;
+        const units = ['KB', 'MB', 'GB', 'TB'];
+        let size = value / 1024;
+        let index = 0;
+        while (size >= 1024 && index < units.length - 1) {
+            size /= 1024;
+            index += 1;
+        }
+        return `${size.toFixed(2)} ${units[index]}`;
+    };
+
     const escapeHtml = (value) => String(value === null || value === undefined ? '' : value)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
@@ -658,7 +671,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const emptyState = container.querySelector('div[style*="text-align: center"]');
         if (emptyState) emptyState.remove();
 
-        const formattedSize = (file.filesize / (1024 * 1024)).toFixed(2) + " MB";
+        const formattedSize = formatFileSize(file.filesize);
         const formattedDate = formatDateValue(file.upload_date);
         const rawId = String(file.file_id || '');
         const safeId = rawId.replace(/[^\w-]/g, '-');

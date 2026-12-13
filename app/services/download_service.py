@@ -294,7 +294,13 @@ class DownloadService:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.error("【下载服务】下载失败: %s，原因: %s", filename, exc)
+            logger.error(
+                "【下载服务】下载失败: %s，异常类型: %s，原因: %s",
+                filename,
+                type(exc).__name__,
+                exc,
+                exc_info=True,
+            )
             await self._mark_failed(file_id, filename, task_id, str(exc), settings)
         finally:
             if owns_client and client is not None:

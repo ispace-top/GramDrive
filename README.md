@@ -287,7 +287,7 @@ uvicorn app.main:app --reload
 | 变量 | 必需 | 默认值 | 说明 |
 |------|:----:|--------|------|
 | `BOT_TOKEN` | 是 | - | Bot Token |
-| `CHANNEL_NAME` | 是 | - | `@channel` 或 `-100...` |
+| `CHANNEL_NAME` | 是 | - | `@channel`、`-100...`，或纯数字用户 ID（Bot 私聊作为存储） |
 | `PASS_WORD` | 建议 | - | 管理员密码；留空时应用处于未初始化状态，仅可访问 `/welcome` 引导页 |
 | `PICGO_API_KEY` | 否 | - | 程序化上传密钥 |
 | `BASE_URL` | 否 | `http://127.0.0.1:8000` | 生成分享链接的对外地址 |
@@ -306,7 +306,7 @@ uvicorn app.main:app --reload
 2. 设置管理员密码（至少 4 个字符）；
 3. 进入「系统设置」，填写：
    - **Bot Token**；
-   - **Channel Name**（`@public_channel` 或私有频道 `-1001234567890`）；
+   - **Channel Name**（`@public_channel`、私有频道 `-1001234567890`，或纯数字用户 ID）；
    - 可选：**Base URL**（例如 `https://drive.example.com`，用于生成正确的分享链接）；
    - 可选：**PicGo API Key**、下载线程数；
 4. 点击「测试 Bot Token」确认连通；
@@ -773,6 +773,12 @@ locust -f scripts/locustfile.py --host http://127.0.0.1:8000
 4. 提交信息使用中文并遵循 Conventional Commits（`fix:`、`feat:`、`docs:` 等）。
 
 ---
+
+## 1.0.1 修复
+
+- 允许把**纯数字 Telegram 用户 ID** 作为 `CHANNEL_NAME`，可直接用 Bot 私聊作为存储目标（此前只接受 `@username` 或 `-100...`）。
+- 修复小文件在文件列表中显示为 `0.00 MB` 的问题，改为 `B / KB / MB / GB` 自适应。
+- 自动下载失败日志补充异常类型与堆栈，便于定位瞬时网络错误。
 
 ## 1.0.0 主要变更
 

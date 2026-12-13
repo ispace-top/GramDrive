@@ -39,15 +39,26 @@ class AppConfigRequest(BaseModel):
     DOWNLOAD_THREADS: int | None = Field(default=None, ge=1, le=16)
 
 
+def _is_valid_channel(value: str) -> bool:
+    """接受 @username、-100... 频道/群组 ID，以及纯数字用户 ID。"""
+    if value.startswith("@"):
+        return len(value) > 1 and " " not in value
+    if value.startswith("-100"):
+        return value[4:].isdigit()
+    return value.isdigit() and not value.startswith("0")
+
+
 def _validate_config(cfg: dict) -> None:
     token = (cfg.get("BOT_TOKEN") or "").strip()
     if token and (":" not in token or len(token) < 20):
         raise http_error(400, "BOT_TOKEN 格式不正确", code="invalid_bot_token")
 
     channel = (cfg.get("CHANNEL_NAME") or "").strip()
-    if channel and not (channel.startswith("@") or channel.startswith("-100")):
+    if channel and not _is_valid_channel(channel):
         raise http_error(
-            400, "CHANNEL_NAME 格式不正确（@username 或 -100...）", code="invalid_channel"
+            400,
+            "CHANNEL_NAME 格式不正确（@username、-100... 群组/频道 ID，或纯数字用户 ID）",
+            code="invalid_channel",
         )
 
     base_url = (cfg.get("BASE_URL") or "").strip()

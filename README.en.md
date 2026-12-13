@@ -243,7 +243,7 @@ uvicorn app.main:app --reload
 | Variable | Required | Default | Description |
 |----------|:--------:|---------|-------------|
 | `BOT_TOKEN` | yes | - | Bot token |
-| `CHANNEL_NAME` | yes | - | `@channel` or `-100...` |
+| `CHANNEL_NAME` | yes | - | `@channel`, `-100...`, or a numeric user ID (bot DM as storage) |
 | `PASS_WORD` | recommended | - | Admin password; empty keeps the app uninitialized and only `/welcome` is reachable |
 | `PICGO_API_KEY` | no | - | Key for programmatic uploads |
 | `BASE_URL` | no | `http://127.0.0.1:8000` | Public base URL for share links |
@@ -262,7 +262,7 @@ uvicorn app.main:app --reload
 2. Set an admin password (minimum 4 characters).
 3. Go to **Settings** and fill in:
    - **Bot Token**;
-   - **Channel Name** (`@public_channel` or `-1001234567890`);
+   - **Channel Name** (`@public_channel`, `-1001234567890`, or a numeric user ID);
    - optional **Base URL** (e.g. `https://drive.example.com`);
    - optional **PicGo API Key** and download concurrency.
 4. Click **Test Bot Token**.
@@ -654,6 +654,12 @@ Before committing:
 4. Use Conventional Commits (`fix:`, `feat:`, `docs:`…).
 
 ---
+
+## What's New in 1.0.1
+
+- Allow a **numeric Telegram user ID** as `CHANNEL_NAME`, so a bot DM can be used as the storage target (previously only `@username` or `-100...` were accepted).
+- Fix small files showing as `0.00 MB`; sizes now adapt between `B / KB / MB / GB`.
+- Add exception type and traceback to auto-download failure logs for easier diagnosis of transient network errors.
 
 ## What's New in 1.0.0
 

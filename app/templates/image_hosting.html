@@ -80,7 +80,7 @@
                     </div>
                     <div style="padding: 12px;">
                         <div class="text-sm font-medium" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px;" title="{{ file.filename }}">{{ file.filename }}</div>
-                        <div class="text-sm text-muted" style="margin-bottom: 12px;">{{ "%.2f" | format(file.filesize / (1024*1024)) }} MB</div>
+                        <div class="text-sm text-muted" style="margin-bottom: 12px;">{{ file.filesize | filesize }}</div>
                         <div style="display: flex; gap: 8px;">
                             <button class="btn btn-secondary btn-sm copy-link-btn" style="flex: 1; height: 32px;">复制</button>
                             <button type="button" class="btn btn-secondary btn-sm delete delete-file-btn" style="height: 32px; color: var(--danger-color);" data-delete-file-id="{{ file.file_id }}">

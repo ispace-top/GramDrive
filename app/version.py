@@ -1,6 +1,6 @@
 """GramDrive 版本信息（项目内唯一版本来源）。"""
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 __author__ = "ispace"
 __email__ = "kindom162@gmail.com"
 __github__ = "https://github.com/ispace-top"
@@ -10,6 +10,15 @@ __description__ = "基于 Telegram 的私有云存储与媒体中心"
 
 # 版本历史（仅保留里程碑版本）
 VERSION_HISTORY = [
+    {
+        "version": "1.0.1",
+        "date": "2026-12",
+        "changes": [
+            "允许将纯数字 Telegram 用户 ID 作为存储目标（此前仅接受 @username 或 -100...）",
+            "修复小文件在列表中显示为 0.00 MB 的问题，改为 B/KB/MB/GB 自适应",
+            "自动下载失败日志补充异常类型与堆栈，便于定位瞬时网络错误",
+        ],
+    },
     {
         "version": "1.0.0",
         "date": "2026-12",
