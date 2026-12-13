@@ -1,5 +1,10 @@
+"""图片缩略图生成与磁盘缓存。"""
+
+from __future__ import annotations
+
+import asyncio
 import hashlib
-import logging
+import os
 from io import BytesIO
 from pathlib import Path
 
@@ -7,44 +12,59 @@ import httpx
 from PIL import Image
 
 from ..core.config import get_app_settings
+from ..core.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
+
+# 与接口参数保持一致：small / medium / large
+THUMBNAIL_SIZES: dict[str, tuple[int, int]] = {
+    "small": (150, 150),
+    "medium": (300, 300),
+    "large": (600, 600),
+}
+
+# 兼容中文尺寸名
+_SIZE_ALIASES = {"小": "small", "中": "medium", "大": "large"}
+
+# 远程图片最大读取体积（避免把一个超大文件读进内存）
+_MAX_SOURCE_BYTES = 50 * 1024 * 1024
+
+
+def normalize_size(size: str | None) -> str:
+    """把尺寸参数规范化为 small/medium/large。"""
+    if size in THUMBNAIL_SIZES:
+        return size
+    if size in _SIZE_ALIASES:
+        return _SIZE_ALIASES[size]
+    return "medium"
+
+
+def _default_cache_dir() -> str:
+    data_dir = os.getenv("DATA_DIR") or os.path.join(os.getcwd(), "data")
+    return os.path.join(data_dir, "thumbnails")
 
 
 class ThumbnailService:
-    """缩略图生成和缓存服务"""
+    """缩略图生成和缓存服务。"""
 
-    def __init__(self, cache_dir: str = "/app/data/thumbnails"):
-        self.cache_dir = Path(cache_dir)
+    def __init__(self, cache_dir: str | None = None):
+        self.cache_dir = Path(cache_dir or _default_cache_dir())
         self.cache_dir.mkdir(parents=True, exist_ok=True)
-
-        # 缩略图尺寸配置
-        self.sizes = {
-            "小": (150, 150),
-            "中": (300, 300),
-            "大": (600, 600),
-        }
+        self.sizes = THUMBNAIL_SIZES
 
     def _get_cache_path(self, file_id: str, size: str = "medium") -> Path:
-        """生成缓存文件路径"""
-        # 使用文件ID的hash作为文件名，避免特殊字符问题
-        file_hash = hashlib.md5(file_id.encode()).hexdigest()
-        return self.cache_dir / f"{file_hash}_{size}.jpg"
+        file_hash = hashlib.sha256(file_id.encode("utf-8")).hexdigest()[:32]
+        return self.cache_dir / f"{file_hash}_{normalize_size(size)}.jpg"
 
     def get_cached_thumbnail(self, file_id: str, size: str = "medium") -> bytes | None:
-        """获取已缓存的缩略图"""
         cache_path = self._get_cache_path(file_id, size)
-
-        if cache_path.exists():
-            try:
-                with open(cache_path, 'rb') as f:
-                    logger.debug(f"缓存命中: {file_id} ({size})")
-                    return f.read()
-            except Exception as e:
-                logger.error(f"读取缓存失败: {cache_path}, {e}")
-                return None
-
-        return None
+        if not cache_path.exists():
+            return None
+        try:
+            return cache_path.read_bytes()
+        except OSError as exc:
+            logger.error("读取缩略图缓存失败: %s (%s)", cache_path, exc)
+            return None
 
     async def generate_thumbnail(
         self,
@@ -52,127 +72,109 @@ class ThumbnailService:
         source: str,
         size: str = "medium",
         client: httpx.AsyncClient | None = None,
-        is_local_file: bool = False
+        is_local_file: bool = False,
     ) -> bytes | None:
-        """生成并缓存缩略图
+        """生成并缓存缩略图。
 
         Args:
-            file_id: 文件ID
-            source: 下载URL（is_local_file=False）或本地文件路径（is_local_file=True）
-            size: 缩略图尺寸
-            client: HTTP客户端（仅当is_local_file=False时使用）
-            is_local_file: 是否为本地文件路径
+            file_id: 文件 ID
+            source: 本地文件路径（``is_local_file=True``）或远程 URL
+            size: small / medium / large
+            client: 共享 HTTP 客户端
+            is_local_file: 是否为本地文件
         """
-
-        # 检查尺寸是否有效
-        if size not in self.sizes:
-            logger.warning(f"无效的缩略图尺寸: {size}，使用默认值 'medium'")
-            size = "medium"
-
+        size = normalize_size(size)
         target_size = self.sizes[size]
-        cache_path = self._get_cache_path(file_id, size)
 
-        # 如果缓存存在，直接返回
         cached = self.get_cached_thumbnail(file_id, size)
         if cached:
             return cached
 
         try:
-            # 如果是本地文件，直接读取
             if is_local_file:
-                logger.info(f"从本地文件生成缩略图: {file_id} ({size})")
-                try:
-                    with open(source, 'rb') as f:
-                        image_data = f.read()
-                except Exception as e:
-                    logger.error(f"读取本地文件失败: {source}, {e}")
-                    return None
+                image_data = await asyncio.to_thread(Path(source).read_bytes)
             else:
-                # 从URL下载原图
                 close_client = False
                 if client is None:
                     client = httpx.AsyncClient(timeout=30.0)
                     close_client = True
-
                 try:
-                    logger.info(f"从URL生成缩略图: {file_id} ({size})")
-                    response = await client.get(source)
+                    response = await client.get(source, follow_redirects=True)
                     response.raise_for_status()
                     image_data = response.content
                 finally:
                     if close_client:
                         await client.aclose()
 
-            # 生成缩略图
-            thumbnail_data = self._create_thumbnail(image_data, target_size)
+            if len(image_data) > _MAX_SOURCE_BYTES:
+                logger.warning("图片过大，跳过缩略图生成: %s", file_id)
+                return None
 
-            if thumbnail_data:
-                # 保存到缓存
-                with open(cache_path, 'wb') as f:
-                    f.write(thumbnail_data)
-                logger.info(f"缩略图已缓存: {cache_path}")
-                return thumbnail_data
+            thumbnail_data = await asyncio.to_thread(
+                self._create_thumbnail, image_data, target_size
+            )
+            if not thumbnail_data:
+                return None
 
-        except httpx.RequestError as e:
-            logger.error(f"下载图片失败: {source}, {e}")
+            cache_path = self._get_cache_path(file_id, size)
+            await asyncio.to_thread(cache_path.write_bytes, thumbnail_data)
+            return thumbnail_data
+
+        except httpx.HTTPError as exc:
+            logger.error("下载图片失败: %s (%s)", file_id, exc)
             return None
-        except Exception as e:
-            logger.error(f"生成缩略图失败: {file_id}, {e}", exc_info=True)
+        except Exception as exc:
+            logger.error("生成缩略图失败: %s (%s)", file_id, exc, exc_info=True)
             return None
 
-    def _create_thumbnail(self, image_data: bytes, size: tuple[int, int]) -> bytes | None:
-        """使用PIL创建缩略图"""
+    @staticmethod
+    def _create_thumbnail(image_data: bytes, size: tuple[int, int]) -> bytes | None:
+        """使用 Pillow 生成 JPEG 缩略图。"""
         try:
-            img = Image.open(BytesIO(image_data))
+            with Image.open(BytesIO(image_data)) as img:
+                if img.mode in ("RGBA", "LA", "P"):
+                    background = Image.new("RGB", img.size, (255, 255, 255))
+                    if img.mode == "P":
+                        img = img.convert("RGBA")
+                    background.paste(img, mask=img.split()[-1] if img.mode == "RGBA" else None)
+                    img = background
+                elif img.mode != "RGB":
+                    img = img.convert("RGB")
 
-            # 转换RGBA到RGB（处理透明背景）
-            if img.mode in ('RGBA', 'LA', 'P'):
-                background = Image.new('RGB', img.size, (255, 255, 255))
-                if img.mode == 'P':
-                    img = img.convert('RGBA')
-                background.paste(img, mask=img.split()[-1] if img.mode == 'RGBA' else None)
-                img = background
-            elif img.mode != 'RGB':
-                img = img.convert('RGB')
+                img.thumbnail(size, Image.Resampling.LANCZOS)
 
-            # 生成缩略图（保持宽高比）
-            img.thumbnail(size, Image.Resampling.LANCZOS)
-
-            # 保存为JPEG
-            output = BytesIO()
-            img.save(output, format='JPEG', quality=85, optimize=True)
-            return output.getvalue()
-
-        except Exception as e:
-            logger.error(f"PIL处理图片失败: {e}", exc_info=True)
+                output = BytesIO()
+                img.save(output, format="JPEG", quality=85, optimize=True)
+                return output.getvalue()
+        except Exception as exc:
+            logger.error("Pillow 处理图片失败: %s", exc, exc_info=True)
             return None
 
-    def clear_cache(self, file_id: str | None = None):
-        """清除缓存"""
+    def clear_cache(self, file_id: str | None = None) -> int:
+        """清除缓存，返回删除的文件数量。"""
+        removed = 0
         if file_id:
-            # 清除特定文件的所有缩略图
-            file_hash = hashlib.md5(file_id.encode()).hexdigest()
-            for size in self.sizes:
-                cache_path = self.cache_dir / f"{file_hash}_{size}.jpg"
-                if cache_path.exists():
-                    cache_path.unlink()
-                    logger.info(f"已删除缓存: {cache_path}")
+            file_hash = hashlib.sha256(file_id.encode("utf-8")).hexdigest()[:32]
+            for cache_path in self.cache_dir.glob(f"{file_hash}_*.jpg"):
+                cache_path.unlink(missing_ok=True)
+                removed += 1
         else:
-            # 清除所有缓存
-            for cache_file in self.cache_dir.glob("*.jpg"):
-                cache_file.unlink()
-            logger.info("已清除所有缩略图缓存")
+            for cache_path in self.cache_dir.glob("*.jpg"):
+                cache_path.unlink(missing_ok=True)
+                removed += 1
+        if removed:
+            logger.info("已清除 %d 个缩略图缓存", removed)
+        return removed
 
 
-# 单例实例
 _thumbnail_service: ThumbnailService | None = None
 
 
 def get_thumbnail_service() -> ThumbnailService:
-    """获取缩略图服务单例"""
+    """获取缩略图服务单例。"""
     global _thumbnail_service
     if _thumbnail_service is None:
         settings = get_app_settings()
-        cache_dir = settings.get("THUMBNAIL_CACHE_DIR", "/app/data/thumbnails")
+        cache_dir = settings.get("THUMBNAIL_CACHE_DIR") or _default_cache_dir()
         _thumbnail_service = ThumbnailService(cache_dir=cache_dir)
     return _thumbnail_service

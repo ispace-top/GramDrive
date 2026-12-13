@@ -1,409 +1,360 @@
+"""自动下载服务：把 Telegram 频道中的文件同步到本地目录。
+
+流程：轮询数据库中的文件 → 过滤（类型/大小/重试状态）→ 并发下载 → 更新状态并广播事件。
+"""
+
+from __future__ import annotations
+
 import asyncio
 import json
 import os
 import time
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
 from .. import database
 from ..core.logging_config import get_logger
-from ..events import file_update_queue
-from ..services.telegram_service import TelegramService
+from ..core.utils import ensure_unique_path, safe_join, sanitize_filename
+from ..events import BroadcastEventBus, file_update_queue
+from ..services.telegram_service import CHUNK_SIZE_BYTES, TelegramService
 
 logger = get_logger(__name__)
 
-# 为广播事件添加一个简单的内存队列。
-# 在多工作进程设置中，这需要被替换为像 Redis Pub/Sub 这样的机制。
-progress_event_queue = asyncio.Queue()
+# 下载进度事件总线：每个 SSE 客户端独立订阅，避免多个客户端互相抢消息
+progress_event_queue = BroadcastEventBus(queue_maxsize=200)
+
+# 下载中的占位符超过该时长视为陈旧（进程可能已重启）
+STALE_DOWNLOADING_SECONDS = 600
+# 重试退避的基础延迟（秒）
+RETRY_BASE_DELAY_SECONDS = 30
+
+
+def _seconds_since(timestamp_str: str | None) -> float | None:
+    """把 SQLite 的 ``CURRENT_TIMESTAMP``（UTC）转换为距今秒数。"""
+    if not timestamp_str:
+        return None
+    try:
+        parsed = datetime.strptime(timestamp_str, "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        try:
+            parsed = datetime.fromisoformat(timestamp_str)
+        except (TypeError, ValueError):
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - parsed).total_seconds()
+
 
 class DownloadService:
-    def __init__(self, telegram_service: TelegramService, http_client: httpx.AsyncClient = None):
+    """后台自动下载服务。"""
+
+    def __init__(
+        self,
+        telegram_service: TelegramService,
+        http_client: httpx.AsyncClient | None = None,
+    ):
         self.telegram_service = telegram_service
-        self.http_client = http_client  # 使用共享的 HTTP 客户端
+        self.http_client = http_client
         self.running = False
-        self.download_task = None
-        self.download_queue: asyncio.Queue = asyncio.Queue()
+        self.download_task: asyncio.Task | None = None
         logger.info("【下载服务】已初始化")
 
-    async def start(self):
+    async def start(self) -> None:
         if self.running:
-            logger.warning("【下载服务】已在运行，无法重复启动")
+            logger.warning("【下载服务】已在运行，忽略重复启动")
             return
-        logger.info("【下载服务】正在启动...")
         self.running = True
         self.download_task = asyncio.create_task(self._monitor_and_download())
         logger.info("【下载服务】已启动")
 
-    async def stop(self):
+    async def stop(self) -> None:
         if not self.running:
-            logger.warning("DownloadService 未运行。")
             return
-        logger.info("正在停止 DownloadService...")
+        logger.info("【下载服务】正在停止...")
         self.running = False
         if self.download_task:
             self.download_task.cancel()
             try:
                 await self.download_task
             except asyncio.CancelledError:
-                logger.info("DownloadService 任务已取消。")
-            except Exception as e:
-                logger.error("停止 DownloadService 任务出错: %s", e)
-        logger.info("DownloadService 已停止。")
+                pass
+            except Exception as exc:
+                logger.error("【下载服务】停止时出错: %s", exc, exc_info=True)
+            self.download_task = None
+        logger.info("【下载服务】已停止")
 
-    async def _monitor_and_download(self):
+    # ------------------------------------------------------------------ 轮询
+
+    async def _monitor_and_download(self) -> None:
         while self.running:
+            settings: dict[str, Any] | None = None
             try:
                 settings = await self._get_download_settings()
-                if not settings['enabled']:
-                    logger.debug("Auto-download is disabled. Waiting...")
-                    await asyncio.sleep(settings.get('polling_interval', 60))
-                    continue
+                if settings["enabled"]:
+                    pending = await self._collect_pending_files(settings)
+                    if pending:
+                        await self._download_many(pending, settings)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.error("【下载服务】轮询过程中出错: %s", exc, exc_info=True)
 
-                await self._fetch_and_queue_files_for_download(settings)
-                await self._process_download_queue(settings)
-
-            except Exception as e:
-                logger.error("DownloadService _monitor_and_download 过程中出错: %s", e)
-
-            await asyncio.sleep(settings.get('polling_interval', 60)) # Poll every minute by default
+            interval = (settings or {}).get("polling_interval", 60)
+            await asyncio.sleep(max(5, int(interval)))
 
     async def _get_download_settings(self) -> dict[str, Any]:
-        # 在线程池中执行同步数据库调用
         settings = await asyncio.to_thread(database.get_app_settings_from_db)
+        file_types = [
+            item.strip().lower()
+            for item in str(settings.get("DOWNLOAD_FILE_TYPES", "image,video")).split(",")
+            if item.strip()
+        ]
         return {
-            'enabled': settings.get('AUTO_DOWNLOAD_ENABLED', False),
-            'download_dir': settings.get('DOWNLOAD_DIR', '/app/downloads'),
-            'file_types': [ft.strip().lower() for ft in settings.get('DOWNLOAD_FILE_TYPES', 'image,video').split(',')],
-            'max_size': settings.get('DOWNLOAD_MAX_SIZE', 10 * 1024 * 1024 * 1024), # Default 10GB
-            'min_size': settings.get('DOWNLOAD_MIN_SIZE', 0), # Default 0MB
-            'threads': settings.get('DOWNLOAD_THREADS', 3), # Default 3 threads
-            'polling_interval': settings.get('DOWNLOAD_POLLING_INTERVAL', 60), # Default 60 seconds
-            'max_retries': settings.get('DOWNLOAD_MAX_RETRIES', 5), # Default 5 retries
+            "enabled": bool(settings.get("AUTO_DOWNLOAD_ENABLED", False)),
+            "download_dir": settings.get("DOWNLOAD_DIR") or database.DEFAULT_DOWNLOAD_DIR,
+            "file_types": file_types or ["image", "video"],
+            "max_size": int(settings.get("DOWNLOAD_MAX_SIZE") or 0),
+            "min_size": int(settings.get("DOWNLOAD_MIN_SIZE") or 0),
+            "threads": max(1, min(int(settings.get("DOWNLOAD_THREADS") or 3), 16)),
+            "polling_interval": int(settings.get("DOWNLOAD_POLLING_INTERVAL") or 60),
+            "max_retries": int(
+                settings.get("DOWNLOAD_MAX_RETRIES") or database.DEFAULT_MAX_RETRIES
+            ),
         }
 
-    async def _fetch_and_queue_files_for_download(self, settings: dict[str, Any]):
-        logger.info("【下载服务】正在获取待下载文件...")
-        # 下载服务需要扫描所有文件（包括未下载的），所以使用 local_only=False
-        # 使用 asyncio.to_thread 在线程池中执行同步的数据库调用，避免阻塞事件循环
-        all_files = await asyncio.to_thread(database.get_all_files, local_only=False)
+    async def _collect_pending_files(self, settings: dict[str, Any]) -> list[dict]:
+        """筛选出符合条件且需要下载的文件。"""
+        all_files = await asyncio.to_thread(
+            database.get_all_files,
+            None,  # category
+            None,  # sort_by
+            None,  # sort_order
+            False,  # local_only
+            None,  # search
+            settings["max_retries"],
+        )
 
-        # Filter files that are not yet local and match criteria
-        files_to_download = []
+        pending: list[dict] = []
         for file_info in all_files:
-            # Check if already downloaded or currently downloading
-            local_path = file_info.get('local_path')
-            if local_path:
-                # Skip if already downloaded or has a placeholder (downloading/error)
-                if not local_path.startswith('__'):
-                    logger.debug(f"【下载服务】文件已下载，跳过。文件名: {file_info['filename']}")
-                    continue
-                # If placeholder is error marker, we'll skip for now to avoid infinite retries
-                if local_path.startswith('__error_'):
-                    retry_count = file_info.get('retry_count', 0)
-                    last_retry_time_str = file_info.get('last_retry_time')
+            local_path = file_info.get("local_path") or ""
+            filename = file_info.get("filename", "")
 
-                    # 使用配置的最大重试次数
-                    max_retries = settings.get('max_retries', 5)
-                    if retry_count >= max_retries:
-                        logger.debug(f"【下载服务】文件已达最大重试次数，跳过。文件名: {file_info['filename']}，重试次数: {retry_count}")
-                        continue
+            if local_path and not local_path.startswith("__"):
+                continue  # 已下载
 
-                    # 计算指数退避延迟：30s * (2 ^ retry_count)
-                    # retry_count=0: 30s, 1: 60s, 2: 120s, 3: 240s, 4: 480s
-                    base_delay = 30  # 基础延迟（秒）
-                    delay_seconds = base_delay * (2 ** retry_count)
-
-                    # 检查是否应该重试（距离上次重试已过足够时间）
-                    if last_retry_time_str:
-                        from datetime import datetime, timezone
-                        try:
-                            # SQLite CURRENT_TIMESTAMP 格式为 'YYYY-MM-DD HH:MM:SS'
-                            last_retry_time = datetime.strptime(last_retry_time_str, '%Y-%m-%d %H:%M:%S')
-                            # 假设数据库时间为 UTC（根据实际情况调整）
-                            last_retry_time = last_retry_time.replace(tzinfo=timezone.utc)
-                            elapsed_seconds = (datetime.now(timezone.utc) - last_retry_time).total_seconds()
-
-                            if elapsed_seconds < delay_seconds:
-                                remaining = int(delay_seconds - elapsed_seconds)
-                                logger.debug(f"【下载服务】文件等待重试中。文件名: {file_info['filename']}，重试次数: {retry_count}，剩余等待时间: {remaining}秒")
-                                continue
-                            else:
-                                logger.info(f"【下载服务】文件达到重试时间，将重试。文件名: {file_info['filename']}，重试次数: {retry_count}，延迟: {delay_seconds}秒")
-                        except Exception as e:
-                            logger.error(f"【下载服务】解析重试时间失败。文件名: {file_info['filename']}，错误: {e}")
-                            # 解析失败，立即重试
-                    else:
-                        # 首次失败，立即重试
-                        logger.info(f"【下载服务】文件首次失败，立即重试。文件名: {file_info['filename']}")
-                    # 继续处理，将文件加入下载队列
-                # If placeholder is downloading marker, check if it's stale (>10 minutes)
-                if local_path.startswith('__downloading_'):
-                    import re
-                    import time
-                    match = re.search(r'__downloading_(\d+)', local_path)
-                    if match:
-                        timestamp = int(match.group(1))
-                        if time.time() - timestamp < 600:  # 10 minutes
-                            logger.debug(f"【下载服务】文件正在下载中，跳过。文件名: {file_info['filename']}")
-                            continue
-                        else:
-                            logger.warning(f"【下载服务】检测到陈旧的下载标记，将重试。文件名: {file_info['filename']}")
-
-            # Check file size
-            if file_info['filesize'] > settings['max_size'] or file_info['filesize'] < settings['min_size']:
-                size_mb = file_info['filesize'] / 1024 / 1024
-                max_mb = settings['max_size'] / 1024 / 1024
-                min_mb = settings['min_size'] / 1024 / 1024
-                logger.debug(f"【下载服务】文件大小不符合要求，跳过。文件名: {file_info['filename']}，大小: {size_mb:.2f}MB（范围: {min_mb:.2f}-{max_mb:.2f}MB）")
-                continue
-
-            # Check file type
-            file_category = database._get_file_category_from_mime(file_info.get('mime_type'), file_info.get('filename'))
-            if 'all' not in settings['file_types'] and file_category not in settings['file_types']:
-                logger.debug(f"【下载服务】文件类型不匹配，跳过。文件名: {file_info['filename']}，类型: {file_category}（允许: {','.join(settings['file_types'])}）")
-                continue
-
-            # Add to queue if not already there
-            if file_info['file_id'] not in [qf['file_id'] for qf in list(self.download_queue._queue)]:
-                files_to_download.append(file_info)
-
-        for file_info in files_to_download:
-            await self.download_queue.put(file_info)
-
-        logger.info(f"【下载服务】已排队 {len(files_to_download)} 个文件待下载")
-
-
-    async def _process_download_queue(self, settings: dict[str, Any]):
-        if self.download_queue.empty():
-            logger.debug("Download queue is empty.")
-            return
-
-        logger.info("正在处理下载队列，共 %d 个项目...", self.download_queue.qsize())
-
-        # Create a semaphore to limit concurrent downloads
-        semaphore = asyncio.Semaphore(settings['threads'])
-
-        async def download_worker(file_info: dict[str, Any]):
-            task_id = str(uuid.uuid4())
-            async with semaphore:
-                file_id = file_info['file_id']
-                filename = file_info['filename']
-                total_size = file_info.get('filesize', 0)
-                logger.info("尝试下载 %s (ID: %s)", filename, file_id)
-
-                # 在开始下载前先标记为"正在下载"，避免重复排队
-                downloading_marker = f"__downloading_{int(time.time())}"
-                await asyncio.to_thread(database.update_local_path, file_id, downloading_marker)
-
+            if local_path.startswith(database.DOWNLOADING_PREFIX):
+                marker_time = local_path.rsplit("_", 1)[-1]
                 try:
-                    # Announce start
-                    await progress_event_queue.put({
-                        "task_id": task_id, "file_id": file_id, "filename": filename,
-                        "total_size": total_size, "status": "starting"
-                    })
+                    age = time.time() - int(marker_time)
+                except ValueError:
+                    age = STALE_DOWNLOADING_SECONDS + 1
+                if age < STALE_DOWNLOADING_SECONDS:
+                    continue
+                logger.warning("【下载服务】检测到陈旧的下载标记，重新排队: %s", filename)
 
-                    actual_file_id = file_id.split(':', 1)[-1]
-                    download_url = await self.telegram_service.get_download_url(actual_file_id)
-                    if not download_url:
-                        raise Exception("无法获取下载 URL")
+            if local_path.startswith(database.ERROR_PREFIX):
+                retry_count = int(file_info.get("retry_count") or 0)
+                if retry_count >= settings["max_retries"]:
+                    continue
+                delay = RETRY_BASE_DELAY_SECONDS * (2**retry_count)
+                elapsed = _seconds_since(file_info.get("last_retry_time"))
+                if elapsed is not None and elapsed < delay:
+                    continue
 
-                    # 优化的目录结构：/download_dir/类型/日期/文件名
-                    import datetime
-                    current_time = datetime.datetime.now()
-                    date_str = current_time.strftime("%Y-%m-%d")  # YYYY-MM-DD
+            file_size = int(file_info.get("filesize") or 0)
+            if settings["max_size"] and file_size > settings["max_size"]:
+                continue
+            if file_size < settings["min_size"]:
+                continue
 
-                    file_category = database._get_file_category_from_mime(file_info.get('mime_type'), file_info.get('filename'))
-                    target_dir = os.path.join(settings['download_dir'], file_category, date_str)
-                    os.makedirs(target_dir, exist_ok=True)
+            category = database._get_file_category_from_mime(file_info.get("mime_type"), filename)
+            if "all" not in settings["file_types"] and category not in settings["file_types"]:
+                continue
 
-                    # 处理文件名冲突（添加时间戳后缀）
-                    base_name, ext = os.path.splitext(filename)
-                    local_filepath = os.path.join(target_dir, filename)
+            pending.append(file_info)
 
-                    if os.path.exists(local_filepath):
-                        timestamp_str = current_time.strftime("%H%M%S")
-                        new_filename = f"{base_name}_{timestamp_str}{ext}"
-                        local_filepath = os.path.join(target_dir, new_filename)
+        if pending:
+            logger.info("【下载服务】发现 %d 个待下载文件", len(pending))
+        return pending
 
-                    bytes_downloaded = 0
-                    last_update_time = time.time()
-                    download_start_time = time.time()
+    async def _download_many(self, files: list[dict], settings: dict[str, Any]) -> None:
+        semaphore = asyncio.Semaphore(settings["threads"])
 
-                    # 使用共享的 HTTP 客户端，而不是创建新的
-                    client = self.http_client if self.http_client else httpx.AsyncClient(timeout=3600.0)
-                    download_success = False
-                    try:
-                        logger.info(f"【下载服务】开始下载文件: {filename}，大小: {total_size / 1024 / 1024:.2f}MB，URL: {download_url[:100]}...")
+        async def worker(file_info: dict) -> None:
+            async with semaphore:
+                await self._download_one(file_info, settings)
 
-                        async with client.stream("GET", download_url) as response:
-                            response.raise_for_status()
+        await asyncio.gather(*(worker(item) for item in files), return_exceptions=True)
 
-                            # 检查响应内容长度
-                            content_length = response.headers.get('content-length')
-                            if content_length:
-                                expected_size = int(content_length)
-                                logger.info(f"【下载服务】服务器返回文件大小: {expected_size / 1024 / 1024:.2f}MB")
-                                if expected_size != total_size:
-                                    logger.warning(f"【下载服务】文件大小不匹配！数据库: {total_size}, 服务器: {expected_size}")
+    # ------------------------------------------------------------------ 单个文件
 
-                            with open(local_filepath, "wb") as f:
-                                chunk_count = 0
-                                async for chunk in response.aiter_bytes():
-                                    f.write(chunk)
-                                    bytes_downloaded += len(chunk)
-                                    chunk_count += 1
+    async def _download_one(self, file_info: dict, settings: dict[str, Any]) -> None:
+        file_id = file_info["file_id"]
+        filename = file_info.get("filename") or "unknown"
+        total_size = int(file_info.get("filesize") or 0)
+        task_id = str(uuid.uuid4())
+        local_filepath: str | None = None
+        completed = False
+        client: httpx.AsyncClient | None = None
+        owns_client = False
 
-                                    # Throttle progress updates to about once per second
-                                    current_time = time.time()
-                                    if current_time - last_update_time > 1:
-                                        elapsed = current_time - download_start_time
-                                        speed = bytes_downloaded / elapsed / 1024 / 1024  # MB/s
-                                        progress_pct = (bytes_downloaded / total_size * 100) if total_size > 0 else 0
+        logger.info("【下载服务】开始下载: %s (%s bytes)", filename, total_size)
+        await asyncio.to_thread(
+            database.update_local_path, file_id, f"__downloading_{int(time.time())}"
+        )
+        await self._publish_progress(
+            task_id, file_id, filename, status="starting", total_size=total_size
+        )
 
-                                        logger.debug(f"【下载服务】下载进度: {filename} - {progress_pct:.1f}% ({bytes_downloaded / 1024 / 1024:.2f}MB / {total_size / 1024 / 1024:.2f}MB) 速度: {speed:.2f}MB/s")
+        try:
+            actual_file_id = file_id.split(":", 1)[-1]
 
-                                        await progress_event_queue.put({
-                                            "task_id": task_id, "file_id": file_id, "status": "downloading",
-                                            "downloaded": bytes_downloaded, "total_size": total_size, "progress": (bytes_downloaded / total_size) if total_size > 0 else 0
-                                        })
-                                        last_update_time = current_time
+            if self.http_client is not None:
+                client = self.http_client
+            else:
+                client = httpx.AsyncClient(timeout=3600.0, follow_redirects=True)
+                owns_client = True
 
-                        download_success = True
-                        elapsed_total = time.time() - download_start_time
-                        avg_speed = bytes_downloaded / elapsed_total / 1024 / 1024 if elapsed_total > 0 else 0
-                        logger.info(f"【下载服务】文件下载完成: {filename}，耗时: {elapsed_total:.1f}秒，平均速度: {avg_speed:.2f}MB/s，总块数: {chunk_count}")
+            # 小于分块阈值的文件必然是单文件，跳过清单探测以节省一次请求
+            if 0 < total_size < CHUNK_SIZE_BYTES:
+                url = await self.telegram_service.get_download_url(actual_file_id)
+                sources = [url] if url else None
+            else:
+                sources = await self.telegram_service.get_download_sources(client, actual_file_id)
+            if not sources:
+                raise RuntimeError("无法获取有效的下载链接")
 
-                    except httpx.TimeoutException as e:
-                        elapsed = time.time() - download_start_time
-                        logger.error(f"【下载服务】下载超时: {filename}，已下载: {bytes_downloaded / 1024 / 1024:.2f}MB / {total_size / 1024 / 1024:.2f}MB，耗时: {elapsed:.1f}秒，错误: {e}")
-                        raise Exception(f"下载超时（{elapsed:.0f}秒）: {e}")
-                    except httpx.HTTPStatusError as e:
-                        logger.error(f"【下载服务】HTTP错误: {filename}，状态码: {e.response.status_code}，错误: {e}")
-                        raise Exception(f"HTTP错误 {e.response.status_code}: {e}")
-                    except Exception as e:
-                        elapsed = time.time() - download_start_time
-                        logger.error(f"【下载服务】下载异常: {filename}，已下载: {bytes_downloaded / 1024 / 1024:.2f}MB，耗时: {elapsed:.1f}秒，错误类型: {type(e).__name__}，详情: {e}")
-                        raise
-                    finally:
-                        # 如果使用了临时客户端，需要关闭它
-                        if not self.http_client and client:
-                            await client.aclose()
+            category = database._get_file_category_from_mime(file_info.get("mime_type"), filename)
+            date_str = datetime.now().strftime("%Y-%m-%d")
+            # 统一为真实路径，避免 /tmp -> /private/tmp 之类的符号链接导致相对路径出现 ..
+            download_dir = os.path.realpath(settings["download_dir"])
+            target_dir = safe_join(download_dir, category, date_str)
+            if not target_dir:
+                raise RuntimeError("下载目录配置不合法")
 
-                    # 检查下载是否完整
-                    if download_success and os.path.exists(local_filepath):
-                        actual_file_size = os.path.getsize(local_filepath)
-                        if actual_file_size != total_size:
-                            logger.warning(f"【下载服务】文件大小不匹配，标记为错误。文件名: {filename}，预期: {total_size} bytes，实际: {actual_file_size} bytes")
-                            # 标记为错误状态，并增加重试计数
-                            await asyncio.to_thread(database.update_local_path, file_id, f"__error_size_mismatch")
-                            await asyncio.to_thread(database.increment_retry_count, file_id)
-                            await progress_event_queue.put({
-                                "task_id": task_id, "file_id": file_id, "filename": filename,
-                                "status": "error", "error": "文件大小不匹配"
-                            })
-                            # 删除不完整的文件
-                            if os.path.exists(local_filepath):
-                                os.remove(local_filepath)
+            await asyncio.to_thread(os.makedirs, target_dir, exist_ok=True)
+            safe_name = sanitize_filename(filename)
+            local_filepath = await asyncio.to_thread(ensure_unique_path, target_dir, safe_name)
 
-                            # 广播文件状态更新
-                            updated_file = await asyncio.to_thread(database.get_file_by_id, file_id)
-                            if updated_file:
-                                await file_update_queue.publish(json.dumps({
-                                    "action": "update",
-                                    **updated_file
-                                }))
-                        else:
-                            relative_local_path = os.path.relpath(local_filepath, start=settings['download_dir'])
-                            result = await asyncio.to_thread(database.update_local_path, file_id, relative_local_path)
-                            if result:
-                                logger.info(f"【下载服务】文件下载完成。文件名: {filename}，路径: {relative_local_path}")
-                                await progress_event_queue.put({
-                                    "task_id": task_id, "file_id": file_id, "filename": filename,
-                                    "status": "completed"
-                                })
+            downloaded = 0
+            started_at = time.time()
+            last_update = started_at
 
-                                # 广播文件状态更新
-                                updated_file = await asyncio.to_thread(database.get_file_by_id, file_id)
-                                if updated_file:
-                                    await file_update_queue.publish(json.dumps({
-                                        "action": "update",
-                                        **updated_file
-                                    }))
-                            else:
-                                logger.error(f"【下载服务】数据库更新失败，标记为错误。文件名: {filename}，file_id: {file_id}")
-                                await asyncio.to_thread(database.update_local_path, file_id, f"__error_db_update")
-                                await asyncio.to_thread(database.increment_retry_count, file_id)
-                                await progress_event_queue.put({
-                                    "task_id": task_id, "file_id": file_id, "filename": filename,
-                                    "status": "error", "error": "数据库更新失败"
-                                })
+            with open(local_filepath, "wb") as handle:
+                for source in sources:
+                    async with client.stream("GET", source, follow_redirects=True) as response:
+                        response.raise_for_status()
+                        async for chunk in response.aiter_bytes(64 * 1024):
+                            handle.write(chunk)
+                            downloaded += len(chunk)
 
-                                # 广播文件状态更新
-                                updated_file = await asyncio.to_thread(database.get_file_by_id, file_id)
-                                if updated_file:
-                                    await file_update_queue.publish(json.dumps({
-                                        "action": "update",
-                                        **updated_file
-                                    }))
-                    else:
-                        logger.error(f"【下载服务】文件下载失败，标记为错误。文件名: {filename}，路径: {local_filepath}")
-                        await asyncio.to_thread(database.update_local_path, file_id, f"__error_download_failed")
-                        await asyncio.to_thread(database.increment_retry_count, file_id)
-                        await progress_event_queue.put({
-                            "task_id": task_id, "file_id": file_id, "filename": filename,
-                            "status": "error", "error": "文件下载失败或不存在"
-                        })
-                        # 清理可能存在的不完整文件
-                        if os.path.exists(local_filepath):
-                            os.remove(local_filepath)
+                            now = time.time()
+                            if now - last_update >= 1:
+                                speed = downloaded / max(now - started_at, 0.001) / 1024 / 1024
+                                await self._publish_progress(
+                                    task_id,
+                                    file_id,
+                                    filename,
+                                    status="downloading",
+                                    downloaded=downloaded,
+                                    total_size=total_size,
+                                    progress=(downloaded / total_size) if total_size else 0,
+                                    speed=speed,
+                                )
+                                last_update = now
 
-                        # 广播文件状态更新
-                        updated_file = await asyncio.to_thread(database.get_file_by_id, file_id)
-                        if updated_file:
-                            await file_update_queue.publish(json.dumps({
-                                "action": "update",
-                                **updated_file
-                            }))
+            actual_size = os.path.getsize(local_filepath)
+            if total_size and actual_size != total_size:
+                raise RuntimeError(
+                    f"文件大小不一致（预期 {total_size} 字节，实际 {actual_size} 字节）"
+                )
 
-                except Exception as e:
-                    logger.error("下载文件 %s (ID: %s) 失败: %s", filename, file_id, e)
-                    # 标记为错误，并增加重试计数
-                    await asyncio.to_thread(database.update_local_path, file_id, f"__error_exception")
-                    await asyncio.to_thread(database.increment_retry_count, file_id)
-                    await progress_event_queue.put({
-                        "task_id": task_id, "file_id": file_id, "filename": filename,
-                        "status": "error", "error": str(e)
-                    })
-                    # 清理可能存在的不完整文件
-                    if 'local_filepath' in locals() and os.path.exists(local_filepath):
-                        try:
-                            os.remove(local_filepath)
-                        except Exception:
-                            pass
+            relative_path = os.path.relpath(local_filepath, start=download_dir)
+            updated = await asyncio.to_thread(database.update_local_path, file_id, relative_path)
+            if not updated:
+                raise RuntimeError("下载完成但数据库写入失败")
 
-                    # 广播文件状态更新
-                    updated_file = await asyncio.to_thread(database.get_file_by_id, file_id)
-                    if updated_file:
-                        await file_update_queue.publish(json.dumps({
-                            "action": "update",
-                            **updated_file
-                        }))
+            completed = True
+            elapsed = max(time.time() - started_at, 0.001)
+            logger.info(
+                "【下载服务】下载完成: %s，耗时 %.1fs，平均速度 %.2fMB/s，保存至 %s",
+                filename,
+                elapsed,
+                downloaded / elapsed / 1024 / 1024,
+                relative_path,
+            )
+            await self._publish_progress(
+                task_id, file_id, filename, status="completed", downloaded=downloaded
+            )
+            await self._publish_file_update(file_id, settings["max_retries"])
 
-        tasks = []
-        while not self.download_queue.empty():
-            file_info = await self.download_queue.get()
-            tasks.append(download_worker(file_info))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.error("【下载服务】下载失败: %s，原因: %s", filename, exc)
+            await self._mark_failed(file_id, filename, task_id, str(exc), settings)
+        finally:
+            if owns_client and client is not None:
+                await client.aclose()
+            if not completed and local_filepath and os.path.exists(local_filepath):
+                try:
+                    os.remove(local_filepath)
+                except OSError as exc:
+                    logger.warning("【下载服务】清理未完成文件失败: %s", exc)
 
-        await asyncio.gather(*tasks)
-        logger.info("下载队列处理完毕。")
+    async def _mark_failed(
+        self,
+        file_id: str,
+        filename: str,
+        task_id: str,
+        reason: str,
+        settings: dict[str, Any],
+    ) -> None:
+        await asyncio.to_thread(database.update_local_path, file_id, "__error_download_failed")
+        await asyncio.to_thread(database.increment_retry_count, file_id)
+        await self._publish_progress(task_id, file_id, filename, status="error", error=reason)
+        await self._publish_file_update(file_id, settings["max_retries"])
+
+    # ------------------------------------------------------------------ 事件
+
+    async def _publish_progress(self, task_id: str, file_id: str, filename: str, **payload) -> None:
+        await progress_event_queue.publish(
+            json.dumps(
+                {"task_id": task_id, "file_id": file_id, "filename": filename, **payload},
+                ensure_ascii=False,
+            )
+        )
+
+    async def _publish_file_update(self, file_id: str, max_retries: int) -> None:
+        updated = await asyncio.to_thread(database.get_file_by_id, file_id)
+        if not updated:
+            return
+        updated["download_status"] = database._compute_download_status(updated, max_retries)
+        await file_update_queue.publish(
+            json.dumps({"action": "update", **updated}, ensure_ascii=False, default=str)
+        )
 
 
-async def get_download_service(telegram_service: TelegramService = None, http_client: httpx.AsyncClient = None) -> DownloadService:
-    if not hasattr(get_download_service, "_instance"):
+_download_service_instance: DownloadService | None = None
+
+
+async def get_download_service(
+    telegram_service: TelegramService | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> DownloadService:
+    """获取下载服务单例。"""
+    global _download_service_instance
+    if _download_service_instance is None:
         if telegram_service is None:
-            raise ValueError("TelegramService instance must be provided on first call.")
-        get_download_service._instance = DownloadService(telegram_service, http_client)
-    return get_download_service._instance
+            raise ValueError("首次调用必须提供 TelegramService 实例")
+        _download_service_instance = DownloadService(telegram_service, http_client)
+    return _download_service_instance
 
+
+def reset_download_service() -> None:
+    """清除下载服务单例（配置变更或关闭时调用）。"""
+    global _download_service_instance
+    _download_service_instance = None

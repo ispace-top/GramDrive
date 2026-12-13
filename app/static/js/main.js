@@ -1,4 +1,12 @@
 document.addEventListener('DOMContentLoaded', () => {
+    // --- HTML 转义：文件名等数据来自外部频道，插入 DOM 前必须转义 ---
+    const escapeHtml = (value) => String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
     // --- Global Variables ---
     const uploadArea = document.getElementById('upload-zone');
     const fileInput = document.getElementById('file-picker');
@@ -94,7 +102,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let url = '/api/files?';
         if (category) url += `category=${category}&`;
-        if (searchTerm) url += `search=${searchTerm}&`;
+        if (searchTerm) url += `search=${encodeURIComponent(searchTerm)}&`;
         if (sortBy) url += `sort_by=${sortBy}&`; // Add sortBy
         if (sortOrder) url += `sort_order=${sortOrder}&`; // Add sortOrder
         url += `local_only=${localOnly}&`; // Add localOnly
@@ -162,7 +170,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
     if (searchInput) {
-        searchInput.addEventListener('input', applyFiltersAndSort);
+        let searchTimer = null;
+        searchInput.addEventListener('input', () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(applyFiltersAndSort, 250);
+        });
     }
 
     // Category Tab switching
@@ -323,11 +335,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const fileId = `temp-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
 
             // Initial Progress UI
-            // 使用新版 UI 风格
+            const safeName = escapeHtml(file.name);
             const progressHTML = `
                 <div class="card" id="progress-${fileId}" style="padding: 16px; margin-bottom: 12px; border: 1px solid var(--border-color);">
                     <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-                        <span style="font-size: 14px; font-weight: 500;">${file.name}</span>
+                        <span style="font-size: 14px; font-weight: 500;">${safeName}</span>
                         <span class="percent" style="font-size: 12px; color: var(--text-secondary);">0%</span>
                     </div>
                     <div style="height: 4px; background: var(--bg-surface-hover); border-radius: 2px; overflow: hidden;">
@@ -361,10 +373,10 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div class="card" style="padding: 16px; margin-bottom: 12px; border-left: 4px solid var(--success-color);">
                             <div style="display: flex; justify-content: space-between; align-items: center;">
                                 <div style="overflow: hidden; margin-right: 12px;">
-                                    <div style="font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${file.name}</div>
-                                    <a href="${fileUrl}" target="_blank" style="font-size: 12px; color: var(--primary-color);">${fileUrl}</a>
+                                    <div style="font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(file.name)}</div>
+                                    <a href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener" style="font-size: 12px; color: var(--primary-color); word-break: break-all;">${escapeHtml(fileUrl)}</a>
                                 </div>
-                                <button class="btn btn-secondary btn-sm" onclick="Utils.copy('${fileUrl}')">复制</button>
+                                <button type="button" class="btn btn-secondary btn-sm copy-url-btn" data-copy-url="${escapeHtml(fileUrl)}">复制</button>
                             </div>
                         </div>`;
                     if (doneArea) doneArea.insertAdjacentHTML('afterbegin', successHTML);
@@ -499,7 +511,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const name = item.dataset.filename;
 
                 if (format === 'markdown') return `![${name}](${url})`;
-                if (format === 'html') return `<img src="${url}" alt="${name}">`;
+                if (format === 'html') return `<img src="${escapeHtml(url)}" alt="${escapeHtml(name)}">`;
                 return url;
             });
 
@@ -580,7 +592,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 // 检查文件是否已存在，如果存在则更新状态
-                const safeId = msg.file_id.replace(':', '-');
+                const safeId = String(msg.file_id || '').replace(/[^\w-]/g, '-');
                 const existingElement = document.getElementById(`file-item-${safeId}`);
 
                 if (existingElement) {
@@ -648,41 +660,41 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const formattedSize = (file.filesize / (1024 * 1024)).toFixed(2) + " MB";
         const formattedDate = formatDateValue(file.upload_date);
-        const safeId = file.file_id.replace(':', '-');
+        const rawId = String(file.file_id || '');
+        const safeId = rawId.replace(/[^\w-]/g, '-');
+        const filename = escapeHtml(file.filename);
         const statusBadge = getStatusBadgeHtml(file.download_status);
         const isDownloading = file.download_status && ['downloading', 'retrying', 'failed', 'pending'].includes(file.download_status.status);
 
-        // URL construction: Always use /d/{file_id} (short_id preferred)
-        // 回滚：只使用 /d/{id} 格式，不再拼接文件名或 slug
-        let fileUrl = `/d/${file.short_id || file.file_id}`;
+        // URL 统一使用 /d/{id}，优先 short_id；编码后插入 HTML
+        const fileUrl = escapeHtml(`/d/${encodeURIComponent(file.short_id || rawId)}`);
+        const thumbId = escapeHtml(encodeURIComponent(file.short_id || rawId));
 
         let html = '';
         if (isGridView) {
              // 判断是否为图片类型，使用缩略图
-             const mimeType = file.mime_type || '';
-             const isImage = mimeType.startsWith('image/');
-             const imgSrc = isImage
-                ? `/api/thumbnail/${file.short_id || file.file_id}?size=medium`
-                : fileUrl;
-             const imgOnerror = isImage ? `onerror="this.src='${fileUrl}'"` : '';
+             const mimeType = escapeHtml(file.mime_type || '');
+             const isImage = String(file.mime_type || '').startsWith('image/');
+             const imgSrc = isImage ? `/api/thumbnail/${thumbId}?size=medium` : fileUrl;
+             const imgOnerror = isImage ? `onerror="this.onerror=null;this.src='${fileUrl}'"` : '';
              // 如果正在下载/重试中，图片显示占位符
              const displayImgSrc = isDownloading ? '' : imgSrc;
              const placeholderStyle = isDownloading ? 'display: flex; align-items: center; justify-content: center; color: var(--text-muted); font-size: 12px;' : '';
 
              html = `
-                <div class="file-item image-card clickable-file-row" style="border: 1px solid var(--border-color); border-radius: var(--radius-md); overflow: hidden; background: var(--bg-body);${isDownloading ? ' opacity: 0.7;' : ''}" id="file-item-${safeId}" data-file-id="${file.file_id}" data-file-url="${fileUrl}" data-filename="${file.filename}" data-short-id="${file.short_id || ''}" data-file-type="${mimeType}">
+                <div class="file-item image-card clickable-file-row" style="border: 1px solid var(--border-color); border-radius: var(--radius-md); overflow: hidden; background: var(--bg-body);${isDownloading ? ' opacity: 0.7;' : ''}" id="file-item-${safeId}" data-file-id="${escapeHtml(rawId)}" data-file-url="${fileUrl}" data-filename="${filename}" data-short-id="${escapeHtml(file.short_id || '')}" data-file-type="${mimeType}">
                     <div style="position: relative; aspect-ratio: 16/9; background: #1a1a1a; ${placeholderStyle}">
-                        ${isDownloading ? `<span>${getDownloadStatusText(file.download_status)}</span>` : `<img src="${displayImgSrc}" loading="lazy" style="width: 100%; height: 100%; object-fit: contain;" alt="${file.filename}" ${imgOnerror}>`}
+                        ${isDownloading ? `<span>${escapeHtml(getDownloadStatusText(file.download_status))}</span>` : `<img src="${displayImgSrc}" loading="lazy" style="width: 100%; height: 100%; object-fit: contain;" alt="${filename}" ${imgOnerror}>`}
                         <div style="position: absolute; top: 8px; left: 8px;">
-                            <input type="checkbox" class="file-checkbox" data-file-id="${file.file_id}" style="width: 16px; height: 16px; cursor: pointer;" onclick="event.stopPropagation()">
+                            <input type="checkbox" class="file-checkbox" data-file-id="${escapeHtml(rawId)}" style="width: 16px; height: 16px; cursor: pointer;" onclick="event.stopPropagation()">
                         </div>
                     </div>
                     <div style="padding: 12px;">
-                        <div class="text-sm font-medium" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px;" title="${file.filename}">${file.filename}</div>
+                        <div class="text-sm font-medium" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 4px;" title="${filename}">${filename}</div>
                         <div class="text-sm text-muted" style="margin-bottom: 12px;">${formattedSize}${statusBadge}</div>
                         <div style="display: flex; gap: 8px;">
                             <button class="btn btn-secondary btn-sm copy-link-btn" style="flex: 1; height: 32px;"${isDownloading ? ' disabled' : ''}>复制</button>
-                            <button class="btn btn-secondary btn-sm delete" style="height: 32px; color: var(--danger-color);" onclick="deleteFile('${file.file_id}')">
+                            <button type="button" class="btn btn-secondary btn-sm delete delete-file-btn" style="height: 32px; color: var(--danger-color);" data-delete-file-id="${escapeHtml(rawId)}">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                             </button>
                         </div>
@@ -690,12 +702,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>`;
         } else {
             html = `
-                <tr class="file-item clickable-file-row" style="border-bottom: 1px solid var(--border-color);${isDownloading ? ' opacity: 0.7;' : ''}" id="file-item-${safeId}" data-file-id="${file.file_id}" data-file-url="${fileUrl}" data-filename="${file.filename}" data-short-id="${file.short_id || ''}" data-file-type="${file.mime_type || 'application/octet-stream'}">
-                    <td style="padding: 12px 16px;"><input type="checkbox" class="file-checkbox" data-file-id="${file.file_id}"></td>
+                <tr class="file-item clickable-file-row" style="border-bottom: 1px solid var(--border-color);${isDownloading ? ' opacity: 0.7;' : ''}" id="file-item-${safeId}" data-file-id="${escapeHtml(rawId)}" data-file-url="${fileUrl}" data-filename="${filename}" data-short-id="${escapeHtml(file.short_id || '')}" data-file-type="${escapeHtml(file.mime_type || 'application/octet-stream')}">
+                    <td style="padding: 12px 16px;"><input type="checkbox" class="file-checkbox" data-file-id="${escapeHtml(rawId)}"></td>
                     <td style="padding: 12px 16px;">
                         <div style="display: flex; align-items: center; gap: 8px;">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--primary-color);"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>
-                            <span class="text-sm font-medium" style="color: var(--text-primary);">${file.filename}</span>
+                            <span class="text-sm font-medium" style="color: var(--text-primary);">${filename}</span>
                             ${statusBadge}
                         </div>
                     </td>
@@ -709,7 +721,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             <button class="btn btn-ghost copy-link-btn" style="padding: 4px 8px; height: 28px;" title="复制链接"${isDownloading ? ' disabled' : ''}>
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                             </button>
-                            <button class="btn btn-ghost delete" style="padding: 4px 8px; height: 28px; color: var(--danger-color);" onclick="deleteFile('${file.file_id}')" title="删除">
+                            <button type="button" class="btn btn-ghost delete delete-file-btn" style="padding: 4px 8px; height: 28px; color: var(--danger-color);" data-delete-file-id="${escapeHtml(rawId)}" title="删除">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                             </button>
                         </div>
@@ -734,7 +746,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 更新现有文件元素的下载状态
     function updateFileElementStatus(fileId, downloadStatus) {
-        const safeId = fileId.replace(':', '-');
+        const safeId = String(fileId || '').replace(/[^\w-]/g, '-');
         const element = document.getElementById(`file-item-${safeId}`);
         if (!element) return;
 
@@ -902,6 +914,22 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // --- Global Helpers ---
+    // 用事件委托处理动态按钮，避免把文件名/ID 拼进内联 onclick
+    document.addEventListener('click', (e) => {
+        const deleteBtn = e.target.closest('.delete-file-btn');
+        if (deleteBtn) {
+            e.preventDefault();
+            e.stopPropagation();
+            window.deleteFile(deleteBtn.dataset.deleteFileId);
+            return;
+        }
+        const copyBtn = e.target.closest('.copy-url-btn');
+        if (copyBtn) {
+            e.preventDefault();
+            Utils.copy(copyBtn.dataset.copyUrl || '');
+        }
+    });
+
     window.deleteFile = async (fileId) => {
         const confirmed = await Modal.confirm('删除文件', '确定要删除此文件吗？');
         if (!confirmed) return;
@@ -924,7 +952,9 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     function removeFileElement(fileId) {
-        const el = document.getElementById(`file-item-${fileId.replace(':', '-')}`);
+        if (!fileId) return;
+        const safeId = String(fileId).replace(/[^\w-]/g, '-');
+        const el = document.getElementById(`file-item-${safeId}`);
         if (el) el.remove();
         
         // Check if empty

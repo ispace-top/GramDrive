@@ -6,10 +6,5 @@ jinja2>=3.1,<4
 pydantic-settings>=2.0,<3
 sse-starlette>=1.5,<4
 httpx>=0.26,<1.0
-Pillow
-
-# Development tools
-ruff>=0.6,<1.0
-
-# Testing tools
-locust>=2.0,<3.0
+Pillow>=10.0,<13
+python-dotenv>=1.0,<2

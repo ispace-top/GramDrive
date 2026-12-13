@@ -126,8 +126,8 @@
 
                 <div class="form-group">
                     <label class="form-label" for="maxSize">最大文件大小 (MB)</label>
-                    <input type="number" id="maxSize" class="form-input" min="1" max="10240" step="1" placeholder="50">
-                    <p class="form-hint">超过此大小的文件将不会自动下载</p>
+                    <input type="number" id="maxSize" class="form-input" min="0" max="10240" step="1" placeholder="10240">
+                    <p class="form-hint">超过此大小的文件将不会自动下载（设置为 0 表示不限制）</p>
                 </div>
 
                 <div class="form-group">
@@ -304,6 +304,19 @@
 </style>
 
 <script>
+// 文件名/路径来自数据库，插入 innerHTML 前先转义
+function escapeHtml(value) {
+    return String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+function safeDomId(value) {
+    return String(value || '').replace(/[^\w-]/g, '-');
+}
+
 async function loadConfig() {
     try {
         const response = await fetch('/api/downloads/config');
@@ -315,7 +328,7 @@ async function loadConfig() {
             document.getElementById('maxSize').value = Math.round(config.max_size / 1024 / 1024);
             document.getElementById('minSize').value = Math.round(config.min_size / 1024 / 1024);
             document.getElementById('downloadDir').value = config.download_dir;
-            document.getElementById('maxRetries').value = config.max_retries || 5;
+            document.getElementById('maxRetries').value = config.max_retries ?? 5;
 
             // 设置文件类型复选框
             const fileTypes = config.file_types.split(',').map(t => t.trim());
@@ -361,16 +374,16 @@ async function loadLocalFiles() {
                 document.getElementById('localFilesList').innerHTML = '<p class="text-muted" style="text-align: center; padding: 20px;">暂无本地文件</p>';
             } else {
                 const html = files.map(file => `
-                    <div class="local-file-item" id="local-file-item-${file.file_id.replace(':', '-')}" data-file-id="${file.file_id}">
+                    <div class="local-file-item" id="local-file-item-${safeDomId(file.file_id)}" data-file-id="${escapeHtml(file.file_id)}">
                         <div class="local-file-status">${file.exists ? '✅' : '❌'}</div>
                         <div class="local-file-info">
-                            <div class="local-file-name" title="${file.filename}">${file.filename}</div>
+                            <div class="local-file-name" title="${escapeHtml(file.filename)}">${escapeHtml(file.filename)}</div>
                             <div class="local-file-meta">
-                                ${file.local_path}
+                                ${escapeHtml(file.local_path)}
                                 ${file.exists ? '· ' + formatBytes(file.actual_size) : ''}
                             </div>
                         </div>
-                        <button type="button" class="btn btn-danger btn-sm" onclick="deleteLocalFile('${file.file_id}', this)">删除</button>
+                        <button type="button" class="btn btn-danger btn-sm delete-local-btn" data-file-id="${escapeHtml(file.file_id)}">删除</button>
                     </div>
                 `).join('');
 
@@ -405,7 +418,7 @@ async function deleteLocalFile(fileId, buttonElement) { // Pass button for loadi
         if (result.status === 'success') {
             showToast('本地文件已删除', 'success');
             // Immediately remove the row from the UI
-            const fileItem = document.getElementById(`local-file-item-${fileId.replace(':', '-')}`); // Need to ensure the ID is unique and accessible
+            const fileItem = document.getElementById(`local-file-item-${safeDomId(fileId)}`); // Need to ensure the ID is unique and accessible
             if (fileItem) fileItem.remove();
             
             // Refresh stats in the background to reflect changes, but don't block UI
@@ -443,8 +456,11 @@ document.getElementById('autoDownloadForm').addEventListener('submit', async (e)
     e.preventDefault();
 
     const enabled = document.getElementById('autoDownloadEnabled').checked;
-    const maxSizeMB = parseInt(document.getElementById('maxSize').value) || 50;
-    const minSizeMB = parseInt(document.getElementById('minSize').value) || 0;
+    const maxSizeValue = Number(document.getElementById('maxSize').value);
+    const minSizeValue = Number(document.getElementById('minSize').value);
+    // 0 表示不限制，不能用 || 兜底把 0 变成默认值
+    const maxSizeMB = Number.isFinite(maxSizeValue) && maxSizeValue >= 0 ? maxSizeValue : 0;
+    const minSizeMB = Number.isFinite(minSizeValue) && minSizeValue >= 0 ? minSizeValue : 0;
     const downloadDir = document.getElementById('downloadDir').value || '/app/downloads';
     const maxRetries = parseInt(document.getElementById('maxRetries').value) || 5;
 
@@ -531,7 +547,7 @@ async function loadOngoingDownloads() {
 
         // 更新或添加任务项
         ongoingFiles.forEach(file => {
-            const taskId = `task-${file.file_id.replace(':', '-')}`;
+            const taskId = `task-${safeDomId(file.file_id)}`;
             let taskElement = document.getElementById(taskId);
 
             const status = file.download_status.status;
@@ -560,8 +576,8 @@ async function loadOngoingDownloads() {
                 statusHTML = `<div class="status-text" style="color: var(--danger-color);">${label}</div>`;
                 progressHTML = `<div class="progress-text" style="color: var(--danger-color);">失败</div>`;
                 actionsHTML = `
-                    <button class="btn btn-secondary btn-sm" onclick="retryDownload('${file.file_id}')" style="height: 28px; margin-right: 8px;">重试</button>
-                    <button class="btn btn-danger btn-sm" onclick="deleteFailedTask('${file.file_id}')" style="height: 28px;">删除</button>
+                    <button type="button" class="btn btn-secondary btn-sm retry-download-btn" data-file-id="${escapeHtml(file.file_id)}" style="height: 28px; margin-right: 8px;">重试</button>
+                    <button type="button" class="btn btn-danger btn-sm delete-task-btn" data-file-id="${escapeHtml(file.file_id)}" style="height: 28px;">删除</button>
                 `;
             }
 
@@ -571,7 +587,7 @@ async function loadOngoingDownloads() {
                 el.className = 'ongoing-download-item';
                 el.innerHTML = `
                     <div class="file-info">
-                        <div class="filename" title="${file.filename}">${file.filename}</div>
+                        <div class="filename" title="${escapeHtml(file.filename)}">${escapeHtml(file.filename)}</div>
                         ${statusHTML}
                     </div>
                     ${progressHTML}
@@ -593,7 +609,7 @@ async function loadOngoingDownloads() {
         });
 
         // 移除已经不在列表中的任务
-        const currentTaskIds = ongoingFiles.map(f => `task-${f.file_id.replace(':', '-')}`);
+        const currentTaskIds = ongoingFiles.map(f => `task-${safeDomId(f.file_id)}`);
         const allTasks = ongoingList.querySelectorAll('.ongoing-download-item');
         allTasks.forEach(task => {
             if (!currentTaskIds.includes(task.id)) {
@@ -655,7 +671,7 @@ function initializeSSE() {
         }
 
         const task = JSON.parse(event.data);
-        const taskId = `task-${task.file_id.replace(':', '-')}`;
+        const taskId = `task-${safeDomId(task.file_id)}`;
         const taskElement = document.getElementById(taskId);
 
         if (task.status === 'downloading' && taskElement) {
@@ -689,6 +705,27 @@ function initializeSSE() {
         console.error("SSE connection failed.");
     };
 }
+
+// 本地文件删除按钮（事件委托）
+document.addEventListener('click', (e) => {
+    const deleteLocalBtn = e.target.closest('.delete-local-btn');
+    if (deleteLocalBtn) {
+        e.preventDefault();
+        deleteLocalFile(deleteLocalBtn.dataset.fileId, deleteLocalBtn);
+        return;
+    }
+    const retryBtn = e.target.closest('.retry-download-btn');
+    if (retryBtn) {
+        e.preventDefault();
+        retryDownload(retryBtn.dataset.fileId);
+        return;
+    }
+    const deleteTaskBtn = e.target.closest('.delete-task-btn');
+    if (deleteTaskBtn) {
+        e.preventDefault();
+        deleteFailedTask(deleteTaskBtn.dataset.fileId);
+    }
+});
 
 // 初始加载和定时刷新
 loadOngoingDownloads();

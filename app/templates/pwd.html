@@ -42,7 +42,12 @@ async function submitLogin() {
         if (res.ok) {
             window.location.replace('/');
         } else {
-            Toast.show('密码错误', 'error');
+            let message = '密码错误';
+            try {
+                const data = await res.json();
+                message = data.message || (data.detail && data.detail.message) || message;
+            } catch (e) {}
+            Toast.show(message, 'error');
             document.getElementById('password').value = '';
             document.getElementById('password').focus();
         }

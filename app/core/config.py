@@ -1,126 +1,140 @@
-from functools import lru_cache
+"""应用配置读取（数据库优先，环境变量兜底）。"""
 
-from pydantic_settings import BaseSettings
+from __future__ import annotations
+
+import time
+from functools import lru_cache
+from typing import Any
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# 占位符：从 .env.example 直接复制而未修改的值不应被视为有效配置
+TOKEN_PLACEHOLDERS = {
+    "your_telegram_bot_token",
+    "your_bot_token",
+    "bot_token",
+    "token",
+}
+CHANNEL_PLACEHOLDERS = {
+    "@your_telegram_channel_or_your_id",
+    "@your_channel",
+    "your_channel",
+    "channel_name",
+}
+PASSWORD_PLACEHOLDERS = {
+    "your_secret_password",
+    "your_password",
+    "password",
+    "change_me",
+    "changeme",
+    "your-password",
+}
+API_KEY_PLACEHOLDERS = {
+    "your_picgo_api_key",
+    "your_api_key",
+    "api_key",
+}
+
+# 配置读取缓存：每个 HTTP 请求会多次读取配置，短 TTL 足以避免重复查询数据库，
+# 同时保证保存配置后的生效延迟不超过 1 秒。
+_SETTINGS_CACHE_TTL_SECONDS = 1.0
+_settings_cache: tuple[float, dict[str, Any]] | None = None
 
 
 class Settings(BaseSettings):
-    """
-    应用程序设置。
-    """
+    """环境变量配置（同时支持项目根目录下的 .env 文件）。"""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
     BOT_TOKEN: str | None = None
     CHANNEL_NAME: str | None = None
     PASS_WORD: str | None = None
-    PICGO_API_KEY: str | None = None # [可选] PicGo 上传接口的 API 密钥
+    PICGO_API_KEY: str | None = None
     BASE_URL: str = "http://127.0.0.1:8000"
-    MODE: str = "p" # p 代表公开模式, m 代表私有模式
+    MODE: str = "p"
     FILE_ROUTE: str = "/d/"
 
 
 @lru_cache
 def get_settings() -> Settings:
-    """
-    获取应用程序设置。
-
-    此函数会被缓存，以避免在每个请求中都从环境中重新读取设置。
-    """
+    """获取环境变量配置（进程内缓存）。"""
     return Settings()
 
-def get_active_password() -> str | None:
-    """
-    获取当前有效的密码。
-    优先从数据库读取，如果为空则回退到环境变量。
-    过滤掉常见的占位符值。
-    """
-    # 定义占位符列表
-    PLACEHOLDER_VALUES = {
-        "your_secret_password",
-        "your_password",
-        "password",
-        "change_me",
-        "changeme",
-        "your-password",
-    }
 
+def invalidate_settings_cache() -> None:
+    """清除生效配置缓存（保存配置后调用）。"""
+    global _settings_cache
+    _settings_cache = None
+
+
+def _filter_placeholder(value: Any, placeholders: set[str]) -> str | None:
+    """过滤空值与占位符，返回去除首尾空白的字符串。"""
+    if value is None:
+        return None
+    value_str = str(value).strip()
+    if not value_str or value_str.lower() in placeholders:
+        return None
+    return value_str
+
+
+def _read_db_settings() -> dict:
     try:
         from .. import database
 
-        db_settings = database.get_app_settings_from_db()
-        password = (db_settings.get("PASS_WORD") or "").strip()
-        if password and password.lower() not in PLACEHOLDER_VALUES:
-            return password
+        return database.get_app_settings_from_db()
     except Exception:
-        pass
+        # 数据库尚未初始化或不可用时静默回退到环境变量
+        return {}
 
-    env_password = (get_settings().PASS_WORD or "").strip()
-    if env_password and env_password.lower() not in PLACEHOLDER_VALUES:
-        return env_password
 
-    return None
+def get_app_settings(*, force_refresh: bool = False) -> dict[str, Any]:
+    """获取当前生效的应用设置（数据库优先，环境变量兜底）。
 
-def get_app_settings() -> dict:
+    返回字段：BOT_TOKEN、CHANNEL_NAME、PASS_WORD、PICGO_API_KEY、BASE_URL。
+    占位符与空字符串会被过滤为 ``None``。
     """
-    获取当前生效的应用设置（数据库优先，环境变量兜底）。
-    返回字段: BOT_TOKEN, CHANNEL_NAME, PASS_WORD, PICGO_API_KEY, BASE_URL
-    过滤掉常见的占位符值。
-    """
-    # 定义占位符列表
-    TOKEN_PLACEHOLDERS = {
-        "your_telegram_bot_token",
-        "your_bot_token",
-        "bot_token",
-        "token",
-    }
-    CHANNEL_PLACEHOLDERS = {
-        "@your_telegram_channel_or_your_id",
-        "@your_channel",
-        "your_channel",
-        "channel_name",
-    }
-    PASSWORD_PLACEHOLDERS = {
-        "your_secret_password",
-        "your_password",
-        "password",
-        "change_me",
-        "changeme",
-    }
-    API_KEY_PLACEHOLDERS = {
-        "your_picgo_api_key",
-        "your_api_key",
-        "api_key",
-    }
+    global _settings_cache
 
-    def filter_placeholder(value, placeholders):
-        """过滤占位符，如果是占位符则返回 None"""
-        if not value:
-            return None
-        value_str = str(value).strip()
-        if not value_str or value_str.lower() in placeholders:
-            return None
-        return value_str
+    now = time.monotonic()
+    if not force_refresh and _settings_cache is not None:
+        cached_at, cached_value = _settings_cache
+        if now - cached_at < _SETTINGS_CACHE_TTL_SECONDS:
+            return dict(cached_value)
 
     env = get_settings()
-    try:
-        from .. import database
-        db_settings = database.get_app_settings_from_db()
-    except Exception:
-        db_settings = {}
+    db_settings = _read_db_settings()
 
-    return {
-        "BOT_TOKEN": filter_placeholder(
-            db_settings.get("BOT_TOKEN") or env.BOT_TOKEN,
-            TOKEN_PLACEHOLDERS
+    merged = {
+        "BOT_TOKEN": _filter_placeholder(
+            db_settings.get("BOT_TOKEN") or env.BOT_TOKEN, TOKEN_PLACEHOLDERS
         ),
-        "CHANNEL_NAME": filter_placeholder(
-            db_settings.get("CHANNEL_NAME") or env.CHANNEL_NAME,
-            CHANNEL_PLACEHOLDERS
+        "CHANNEL_NAME": _filter_placeholder(
+            db_settings.get("CHANNEL_NAME") or env.CHANNEL_NAME, CHANNEL_PLACEHOLDERS
         ),
-        "PASS_WORD": filter_placeholder(
-            db_settings.get("PASS_WORD") or env.PASS_WORD,
-            PASSWORD_PLACEHOLDERS
+        "PASS_WORD": _filter_placeholder(
+            db_settings.get("PASS_WORD") or env.PASS_WORD, PASSWORD_PLACEHOLDERS
         ),
-        "PICGO_API_KEY": filter_placeholder(
-            db_settings.get("PICGO_API_KEY") or env.PICGO_API_KEY,
-            API_KEY_PLACEHOLDERS
+        "PICGO_API_KEY": _filter_placeholder(
+            db_settings.get("PICGO_API_KEY") or env.PICGO_API_KEY, API_KEY_PLACEHOLDERS
         ),
-        "BASE_URL": (db_settings.get("BASE_URL") or env.BASE_URL),
+        "BASE_URL": (db_settings.get("BASE_URL") or env.BASE_URL or "").strip()
+        or "http://127.0.0.1:8000",
     }
+
+    _settings_cache = (now, merged)
+    return dict(merged)
+
+
+def get_active_password() -> str | None:
+    """返回当前生效的密码（可能是哈希，也可能是历史遗留的明文）。"""
+    return get_app_settings().get("PASS_WORD")
+
+
+def has_password_configured(settings: dict[str, Any] | None = None) -> bool:
+    """是否已配置访问密码。"""
+    current = settings if settings is not None else get_app_settings()
+    return bool((current.get("PASS_WORD") or "").strip())

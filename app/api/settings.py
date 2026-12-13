@@ -1,23 +1,29 @@
+"""应用配置的读取、保存、应用与验证。"""
+
 from __future__ import annotations
 
+import asyncio
 import contextlib
-import uuid
+import secrets
 
 import telegram
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from telegram.request import HTTPXRequest
 
 from .. import database
-from ..core.config import get_app_settings
+from ..core.config import get_app_settings, invalidate_settings_cache
 from ..core.http_client import apply_runtime_settings
 from ..core.logging_config import get_logger
-from .auth import COOKIE_NAME
+from ..core.security import hash_password, is_password_hash
+from .auth import COOKIE_NAME, SESSION_TTL_HOURS
 from .common import http_error
 
 router = APIRouter()
 logger = get_logger(__name__)
+
+VERIFY_TIMEOUT = 10.0
 
 
 class PasswordRequest(BaseModel):
@@ -30,6 +36,7 @@ class AppConfigRequest(BaseModel):
     PASS_WORD: str | None = None
     BASE_URL: str | None = None
     PICGO_API_KEY: str | None = None
+    DOWNLOAD_THREADS: int | None = Field(default=None, ge=1, le=16)
 
 
 def _validate_config(cfg: dict) -> None:
@@ -39,70 +46,102 @@ def _validate_config(cfg: dict) -> None:
 
     channel = (cfg.get("CHANNEL_NAME") or "").strip()
     if channel and not (channel.startswith("@") or channel.startswith("-100")):
-        raise http_error(400, "CHANNEL_NAME 格式不正确（@username 或 -100...）", code="invalid_channel")
+        raise http_error(
+            400, "CHANNEL_NAME 格式不正确（@username 或 -100...）", code="invalid_channel"
+        )
 
     base_url = (cfg.get("BASE_URL") or "").strip()
     if base_url and not (base_url.startswith("http://") or base_url.startswith("https://")):
         raise http_error(400, "BASE_URL 必须以 http:// 或 https:// 开头", code="invalid_base_url")
 
 
+def _merge_config(existing: dict, incoming: dict) -> dict:
+    merged = dict(existing)
+    for key, value in incoming.items():
+        if value is None:
+            continue
+        merged[key] = value.strip() if isinstance(value, str) else value
+    return merged
+
+
+def _validate_incoming_password(payload: AppConfigRequest) -> None:
+    """仅校验本次提交的明文密码，避免历史短密码阻塞其他配置保存。"""
+    password = (payload.PASS_WORD or "").strip()
+    if password and not is_password_hash(password) and len(password) < 4:
+        raise http_error(400, "密码至少需要 4 个字符", code="password_too_short")
+
+
+def _hash_incoming_password(merged: dict) -> None:
+    """把明文密码替换为哈希，已哈希的值保持原样。"""
+    password = (merged.get("PASS_WORD") or "").strip()
+    if password and not is_password_hash(password):
+        merged["PASS_WORD"] = hash_password(password)
+
+
+def _secure_cookie(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+
 @router.get("/api/app-config")
 async def get_app_config(request: Request):
     cfg = get_app_settings()
-    bot_ready = bool(getattr(request.app.state, "bot_ready", False))
+    db_settings = database.get_app_settings_from_db()
     return {
         "status": "ok",
         "cfg": {
-            "BOT_TOKEN_SET": bool((cfg.get("BOT_TOKEN") or "").strip()),
+            "BOT_TOKEN_SET": bool(cfg.get("BOT_TOKEN")),
             "CHANNEL_NAME": cfg.get("CHANNEL_NAME") or "",
-            "PASS_WORD_SET": bool((cfg.get("PASS_WORD") or "").strip()),
+            "PASS_WORD_SET": bool(cfg.get("PASS_WORD")),
             "BASE_URL": cfg.get("BASE_URL") or "",
-            "PICGO_API_KEY_SET": bool((cfg.get("PICGO_API_KEY") or "").strip()),
+            "PICGO_API_KEY_SET": bool(cfg.get("PICGO_API_KEY")),
+            "DOWNLOAD_THREADS": db_settings.get("DOWNLOAD_THREADS") or 3,
         },
         "bot": {
-            "ready": bot_ready,
+            "ready": bool(getattr(request.app.state, "bot_ready", False)),
             "running": bool(getattr(request.app.state, "bot_app", None)),
             "error": getattr(request.app.state, "bot_error", None),
         },
     }
 
 
-def _merge_config(existing: dict, incoming: dict) -> dict:
-    merged = dict(existing)
-    for k, v in incoming.items():
-        if v is None:
-            continue
-        if isinstance(v, str):
-            # 允许保存空字符串（用于清空配置）
-            merged[k] = v.strip()
-        else:
-            merged[k] = v
-    return merged
-
-
 @router.post("/api/app-config/save")
 async def save_config_only(payload: AppConfigRequest, request: Request):
+    _validate_incoming_password(payload)
     existing = database.get_app_settings_from_db()
-    incoming = payload.model_dump()
-    merged = _merge_config(existing, incoming)
-
-    # Partial validation is implicit in _validate_config (it skips empty values)
+    merged = _merge_config(existing, payload.model_dump())
     _validate_config(merged)
-    database.save_app_settings_to_db(merged)
+
+    # 密码修改涉及会话失效与 Cookie 刷新，统一要求走“保存并应用”
+    _hash_incoming_password(merged)
+    password_changed = merged.get("PASS_WORD") != existing.get("PASS_WORD")
+    if password_changed:
+        merged["PASS_WORD"] = existing.get("PASS_WORD")
+
+    await asyncio.to_thread(database.save_app_settings_to_db, merged)
+    invalidate_settings_cache()
     logger.info("配置已保存（未应用）")
+
+    if password_changed:
+        return {
+            "status": "ok",
+            "message": "其余配置已保存；密码修改需要点击“保存并应用”才会生效",
+        }
     return {"status": "ok", "message": "已保存（未应用）"}
 
 
 @router.post("/api/app-config/apply")
 async def save_and_apply(payload: AppConfigRequest, request: Request):
+    _validate_incoming_password(payload)
     existing = database.get_app_settings_from_db()
-    incoming = payload.model_dump()
-    merged = _merge_config(existing, incoming)
+    merged = _merge_config(existing, payload.model_dump())
     _validate_config(merged)
-    database.save_app_settings_to_db(merged)
+    _hash_incoming_password(merged)
 
-    # 只有当 BOT_TOKEN 和 CHANNEL_NAME 都存在时才尝试启动 Bot
-    # 但 Web 设置无论如何都会保存生效
+    if merged.get("BASE_URL"):
+        merged["BASE_URL"] = merged["BASE_URL"].rstrip("/")
+
+    password_changed = merged.get("PASS_WORD") != existing.get("PASS_WORD")
+    await asyncio.to_thread(database.save_app_settings_to_db, merged)
     await apply_runtime_settings(request.app, start_bot=True)
 
     resp = JSONResponse(
@@ -117,49 +156,56 @@ async def save_and_apply(payload: AppConfigRequest, request: Request):
         },
     )
 
-    # Cookie handling
-    pwd = (merged.get("PASS_WORD") or "").strip()
-    if pwd:
-        # 清理旧的会话（如果有的话），虽然创建新会话会替换
-        old_session_id = request.cookies.get(COOKIE_NAME)
-        if old_session_id:
-            database.delete_session(old_session_id)
+    password = (merged.get("PASS_WORD") or "").strip()
+    if password:
+        # 密码变更时让所有旧会话失效，避免已泄露的 Cookie 继续可用
+        if password_changed:
+            await asyncio.to_thread(database.delete_all_sessions)
 
-        new_session_id = str(uuid.uuid4())
-        database.create_session(new_session_id)
-
-        resp.set_cookie(key=COOKIE_NAME, value=new_session_id, httponly=True, samesite="Lax", path="/")
-        logger.info("配置已保存并应用，新会话已创建。")
+        session_id = secrets.token_urlsafe(32)
+        await asyncio.to_thread(database.create_session, session_id, SESSION_TTL_HOURS)
+        resp.set_cookie(
+            key=COOKIE_NAME,
+            value=session_id,
+            httponly=True,
+            samesite="lax",
+            path="/",
+            secure=_secure_cookie(request),
+        )
     else:
-        # If password is removed, delete the session cookie
-        resp.delete_cookie(COOKIE_NAME, path="/", httponly=True, samesite="Lax")
-        logger.info("配置已保存并应用，会话已删除（密码已移除）。")
+        resp.delete_cookie(COOKIE_NAME, path="/", httponly=True, samesite="lax")
 
     return resp
 
 
 @router.post("/api/reset-config")
 async def reset_config(request: Request):
-    database.reset_app_settings_in_db()
+    await asyncio.to_thread(database.reset_app_settings_in_db)
+    await asyncio.to_thread(database.delete_all_sessions)
     await apply_runtime_settings(request.app, start_bot=True)
     logger.warning("配置已重置")
     resp = JSONResponse(status_code=200, content={"status": "ok", "message": "配置已重置"})
-    resp.delete_cookie("tgstate_session", path="/", httponly=True, samesite="Lax")
+    resp.delete_cookie(COOKIE_NAME, path="/", httponly=True, samesite="lax")
     return resp
 
 
 @router.post("/api/set-password")
 async def set_password(payload: PasswordRequest, request: Request):
+    password = (payload.password or "").strip()
+    if len(password) < 4:
+        raise http_error(400, "密码至少需要 4 个字符", code="password_too_short")
+
     try:
-        current = get_app_settings()
-        pwd = (payload.password or "").strip()
-        database.save_app_settings_to_db({**current, "PASS_WORD": pwd})
+        current = database.get_app_settings_from_db()
+        current["PASS_WORD"] = hash_password(password)
+        await asyncio.to_thread(database.save_app_settings_to_db, current)
+        await asyncio.to_thread(database.delete_all_sessions)
         await apply_runtime_settings(request.app, start_bot=False)
-        logger.info("密码已更新")
+        logger.info("管理员密码已更新")
         return {"status": "ok", "message": "密码已成功设置。"}
-    except Exception as e:
-        logger.error("写入密码失败: %s", e)
-        raise http_error(500, "无法写入密码。", code="write_password_failed", details=str(e)) from e
+    except Exception as exc:
+        logger.error("写入密码失败: %s", exc, exc_info=True)
+        raise http_error(500, "无法写入密码。", code="write_password_failed") from exc
 
 
 class VerifyRequest(BaseModel):
@@ -169,45 +215,56 @@ class VerifyRequest(BaseModel):
 
 @router.post("/api/verify/bot")
 async def verify_bot(payload: VerifyRequest):
-    token = (payload.BOT_TOKEN or "").strip()
+    token = (payload.BOT_TOKEN or "").strip() or (get_app_settings().get("BOT_TOKEN") or "")
     if not token:
-        settings = get_app_settings()
-        token = (settings.get("BOT_TOKEN") or "").strip()
-    if not token:
-        return {"status": "ok", "available": False, "message": "未提供 BOT_TOKEN"}
+        return {"status": "ok", "ok": False, "available": False, "message": "未提供 BOT_TOKEN"}
 
-    # _validate_config({"BOT_TOKEN": token})  # 暂时跳过严格格式验证，让 Telegram API 决定
-    req = HTTPXRequest(connect_timeout=10.0, read_timeout=10.0, write_timeout=10.0)
-    bot = telegram.Bot(token=token, request=req)
+    request_obj = HTTPXRequest(
+        connect_timeout=VERIFY_TIMEOUT,
+        read_timeout=VERIFY_TIMEOUT,
+        write_timeout=VERIFY_TIMEOUT,
+    )
+    bot = telegram.Bot(token=token, request=request_obj)
     try:
-        me = await bot.get_me()
-        return {"status": "ok", "ok": True, "available": True, "result": {"username": getattr(me, "username", None)}}
-    except Exception as e:
-        return {"status": "ok", "ok": False, "available": False, "message": str(e)}
+        async with bot:
+            me = await bot.get_me()
+        return {
+            "status": "ok",
+            "ok": True,
+            "available": True,
+            "result": {"username": getattr(me, "username", None)},
+        }
+    except Exception as exc:
+        logger.warning("Bot Token 验证失败: %s", exc)
+        return {"status": "ok", "ok": False, "available": False, "message": str(exc)}
 
 
 @router.post("/api/verify/channel")
 async def verify_channel(payload: VerifyRequest):
-    token = (payload.BOT_TOKEN or "").strip()
-    channel = (payload.CHANNEL_NAME or "").strip()
+    settings = get_app_settings()
+    token = (payload.BOT_TOKEN or "").strip() or (settings.get("BOT_TOKEN") or "")
+    channel = (payload.CHANNEL_NAME or "").strip() or (settings.get("CHANNEL_NAME") or "")
 
     if not token or not channel:
-        settings = get_app_settings()
-        token = token or (settings.get("BOT_TOKEN") or "").strip()
-        channel = channel or (settings.get("CHANNEL_NAME") or "").strip()
-
-    if not token or not channel:
-        return {"status": "ok", "available": False, "message": "未提供 BOT_TOKEN 或 CHANNEL_NAME"}
+        return {
+            "status": "ok",
+            "available": False,
+            "message": "未提供 BOT_TOKEN 或 CHANNEL_NAME",
+        }
 
     _validate_config({"BOT_TOKEN": token, "CHANNEL_NAME": channel})
-    req = HTTPXRequest(connect_timeout=10.0, read_timeout=10.0, write_timeout=10.0)
-    bot = telegram.Bot(token=token, request=req)
+    request_obj = HTTPXRequest(
+        connect_timeout=VERIFY_TIMEOUT,
+        read_timeout=VERIFY_TIMEOUT,
+        write_timeout=VERIFY_TIMEOUT,
+    )
+    bot = telegram.Bot(token=token, request=request_obj)
     try:
-        msg = await bot.send_message(chat_id=channel, text="GramDrive channel check")
-        with contextlib.suppress(Exception):
-            await bot.delete_message(chat_id=channel, message_id=msg.message_id)
+        async with bot:
+            message = await bot.send_message(chat_id=channel, text="GramDrive channel check")
+            with contextlib.suppress(Exception):
+                await bot.delete_message(chat_id=channel, message_id=message.message_id)
         return {"status": "ok", "available": True}
-    except Exception as e:
-        return {"status": "ok", "available": False, "message": str(e)}
-
-
+    except Exception as exc:
+        logger.warning("频道验证失败: %s", exc)
+        return {"status": "ok", "available": False, "message": str(exc)}

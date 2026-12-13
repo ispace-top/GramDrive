@@ -5,9 +5,14 @@
 
 import os
 import sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'app'))
 
-from app.database import reset_app_settings_in_db, get_app_settings_from_db
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from app.database import (  # noqa: E402
+    delete_all_sessions,
+    get_app_settings_from_db,
+    reset_app_settings_in_db,
+)
 
 print("=== 重置数据库配置 ===")
 
@@ -26,6 +31,7 @@ else:
 print("\n正在重置配置...")
 try:
     reset_app_settings_in_db()
+    delete_all_sessions()
     print("✅ 配置已重置")
 except Exception as e:
     print(f"❌ 重置失败: {e}")

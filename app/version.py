@@ -1,29 +1,36 @@
-"""
-GramDrive 版本信息
-"""
+"""GramDrive 版本信息（项目内唯一版本来源）。"""
 
-__version__ = "0.9.0"
+__version__ = "1.0.0"
 __author__ = "ispace"
 __email__ = "kindom162@gmail.com"
 __github__ = "https://github.com/ispace-top"
 __repository__ = "https://github.com/ispace-top/GramDrive"
 __license__ = "MIT"
-__description__ = "基于 Telegram 的永久在线私有云存储和媒体中心"
+__description__ = "基于 Telegram 的私有云存储与媒体中心"
 
-# 版本历史
+# 版本历史（仅保留里程碑版本）
 VERSION_HISTORY = [
     {
         "version": "1.0.0",
-        "date": "2024-01",
+        "date": "2026-01",
         "changes": [
-            "智能自动下载功能，支持文件类型过滤和大小限制",
-            "缩略图自动生成与缓存（小、中、大三种尺寸）",
-            "本地文件优先策略，减少 Telegram API 调用",
-            "现代化 UI 设计，支持深色模式",
-            "统计仪表板，实时监控文件状态",
-            "文件标签系统，方便分类管理",
-            "密码保护和会话管理",
-            "PicGo API 支持，无缝集成图床功能"
-        ]
-    }
+            "修复 Telegram 下载链接为相对路径导致下载与自动同步全部失败的问题",
+            "修复本地文件优先策略、缩略图尺寸映射与 /share 分享页缺失模板",
+            "重写多线程下载加速器，内存占用有界并支持失败回退",
+            "新增文件名与路径穿越防护、上传/标签/缩略图接口鉴权",
+            "登录密码改为 PBKDF2 哈希存储，并加入失败限流与安全 Cookie",
+            "SQLite 启用 WAL，读操作不再阻塞写操作，补齐迁移与索引",
+            "补齐文件搜索、下载配置持久化与实时事件推送",
+            "前端输出统一转义，修复存储型 XSS 风险",
+        ],
+    },
+    {
+        "version": "0.9.0",
+        "date": "2025-12",
+        "changes": [
+            "自动下载与本地缓存",
+            "统计仪表板、标签系统与图床页面",
+            "PicGo API Key 上传支持",
+        ],
+    },
 ]

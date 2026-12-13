@@ -148,7 +148,7 @@
                 <tbody id="file-list-disk">
                     {% if files %}
                         {% for file in files %}
-                        <tr class="file-item clickable-file-row" style="border-bottom: 1px solid var(--border-color); cursor: pointer;" id="file-item-{{ file.file_id.replace(':', '-') }}" data-short-id="{{ file.short_id or '' }}" data-file-id="{{ file.file_id }}" data-filename="{{ file.filename }}" data-file-url="/d/{{ file.short_id if file.short_id else file.file_id }}" data-file-type="{{ file.mime_type or 'application/octet-stream' }}">
+                        <tr class="file-item clickable-file-row" style="border-bottom: 1px solid var(--border-color); cursor: pointer;" id="file-item-{{ file.file_id | dom_id }}" data-short-id="{{ file.short_id or '' }}" data-file-id="{{ file.file_id }}" data-filename="{{ file.filename }}" data-file-url="/d/{{ file.short_id if file.short_id else file.file_id }}" data-file-type="{{ file.mime_type or 'application/octet-stream' }}">
                             <td style="padding: 12px 16px;"><input type="checkbox" class="file-checkbox" data-file-id="{{ file.file_id }}"></td>
                             <td style="padding: 12px 16px;">
                                 <div style="display: flex; align-items: center; gap: 8px;">
@@ -166,7 +166,7 @@
                                     <button class="btn btn-ghost copy-link-btn" style="padding: 4px 8px; height: 28px;" title="复制链接" onclick="event.stopPropagation()">
                                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
                                     </button>
-                                    <button class="btn btn-ghost delete" style="padding: 4px 8px; height: 28px; color: var(--danger-color);" onclick="event.stopPropagation(); deleteFile('{{ file.file_id }}')" title="删除">
+                                    <button type="button" class="btn btn-ghost delete delete-file-btn" style="padding: 4px 8px; height: 28px; color: var(--danger-color);" data-delete-file-id="{{ file.file_id }}" title="删除">
                                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                                     </button>
                                 </div>
@@ -244,5 +244,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', path='/js/main.js') }}?v=4.1"></script>
+<script src="/static/js/main.js?v=5.0"></script>
 {% endblock %}

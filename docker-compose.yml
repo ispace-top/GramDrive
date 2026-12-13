@@ -6,14 +6,31 @@ services:
       dockerfile: Dockerfile
     container_name: gramdrive
     restart: unless-stopped
+    init: true
     ports:
       - "8000:8000"
     volumes:
-      # 使用命名卷持久化数据，避免权限问题
-      - ./gramdrive-data:/app/data
-      - ./gramdrive-downloads:/app/downloads
+      # 使用命名卷，避免宿主目录权限导致容器内 appuser(10001) 无法写入
+      - gramdrive-data:/app/data
+      - gramdrive-downloads:/app/downloads
     environment:
       - PYTHONUNBUFFERED=1
       - TZ=Asia/Shanghai
       - DATA_DIR=/app/data
       - DOWNLOAD_DIR=/app/downloads
+      # 也可以在 .env 中提供 BOT_TOKEN / CHANNEL_NAME / PASS_WORD 等
+      - BOT_TOKEN=${BOT_TOKEN:-}
+      - CHANNEL_NAME=${CHANNEL_NAME:-}
+      - PASS_WORD=${PASS_WORD:-}
+      - PICGO_API_KEY=${PICGO_API_KEY:-}
+      - BASE_URL=${BASE_URL:-http://localhost:8000}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8000/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+volumes:
+  gramdrive-data:
+  gramdrive-downloads:
