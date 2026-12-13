@@ -39,7 +39,14 @@ class TelegramService:
 
     def __init__(self, bot_token: str, channel_name: str):
         # 为大文件上传设置更长的超时时间 (例如 5 分钟)
-        request = HTTPXRequest(connect_timeout=300.0, read_timeout=300.0, write_timeout=300.0)
+        request = HTTPXRequest(
+            # PTB 默认连接池大小是 1，并发自动下载时会出现 Pool timeout
+            connection_pool_size=32,
+            pool_timeout=30.0,
+            connect_timeout=300.0,
+            read_timeout=300.0,
+            write_timeout=300.0,
+        )
         self.bot = telegram.Bot(token=bot_token, request=request)
         self.channel_name = channel_name
 
