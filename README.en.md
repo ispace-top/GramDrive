@@ -580,6 +580,7 @@ It clears configuration and all sessions but **keeps file metadata**.
 - **Uploads**: Bot API supports up to 50 MB per document; this project splits at 19.5 MB, so practical limits depend on disk and Telegram rate limits.
 - **SQLite**: great for a single instance and up to ~100k files; writes are serialized, reads use WAL snapshots.
 - **Telegram rate limits**: mass deletes/uploads can hit `Too Many Requests`; chunk deletion is capped at 10 concurrent calls.
+- **Oversized user-sent files**: the Bot API can only download files up to ~20MB. Files larger than that sent directly to a chat/channel are skipped by the bot; upload through the web UI or PicGo to enable chunking.
 - **No resume for auto-download**: failures restart from byte 0 with backoff; a `__downloading_` marker older than 10 minutes is treated as stale and re-queued.
 - **Thumbnails**: images only; sources over 50 MB are skipped; the first request may download the original from Telegram.
 
@@ -660,6 +661,7 @@ Before committing:
 - Allow a **numeric Telegram user ID** as `CHANNEL_NAME`, so a bot DM can be used as the storage target (previously only `@username` or `-100...` were accepted).
 - Fix small files showing as `0.00 MB`; sizes now adapt between `B / KB / MB / GB`.
 - Add exception type and traceback to auto-download failure logs for easier diagnosis of transient network errors.
+- Skip user-sent files above the ~20MB Bot API download limit so they no longer leave undownloadable records.
 
 ## What's New in 1.0.0
 

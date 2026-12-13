@@ -13,6 +13,10 @@ from .services.telegram_service import get_telegram_service
 
 logger = get_logger(__name__)
 
+# Telegram Bot API 的 getFile 下载上限约为 20MB。
+# 用户直接发到聊天里的更大文件无法通过 Bot API 下载，登记后也无法分享或缓存。
+BOT_API_DOWNLOAD_LIMIT_BYTES = int(19.5 * 1024 * 1024)
+
 
 def _get_bot_settings(context: ContextTypes.DEFAULT_TYPE) -> dict:
     """获取最新的应用设置。"""
@@ -103,6 +107,15 @@ async def handle_new_file(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         # 若用它过滤元数据登记，会导致大文件既不显示也无法分享。
         file_size = file_obj.file_size or 0
         file_size_mb = file_size / 1024 / 1024
+
+        if file_size > BOT_API_DOWNLOAD_LIMIT_BYTES:
+            logger.warning(
+                "【Bot】文件 %.2fMB 超过 Bot API 约 20MB 下载限制，跳过登记: %s。"
+                "请通过网页或 PicGo 上传，应用会自动分块。",
+                file_size_mb,
+                file_name,
+            )
+            return
 
         # 使用复合ID "message_id:file_id"
         composite_id = f"{message.message_id}:{file_obj.file_id}"
