@@ -841,7 +841,7 @@ locust -f scripts/locustfile.py --host http://127.0.0.1:8000
 
 ### 致谢
 
-本项目基于 [buyi06/tgstate-python](https://github.com/buyi06/tgstate-python) 二次开发，感谢原作者与以下开源项目：
+感谢项目早期贡献者，以及以下开源项目：
 
 [FastAPI](https://fastapi.tiangolo.com/) ·
 [python-telegram-bot](https://github.com/python-telegram-bot/python-telegram-bot) ·
@@ -853,7 +853,7 @@ locust -f scripts/locustfile.py --host http://127.0.0.1:8000
 
 ### 许可
 
-[MIT License](LICENSE) © 2026 ispace
+[MIT License](LICENSE) © 2025 justhil · 2026 ispace
 
 ---
 

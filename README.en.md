@@ -720,7 +720,7 @@ This release is the result of a full review and stabilization pass.
 
 ### Credits
 
-Based on [buyi06/tgstate-python](https://github.com/buyi06/tgstate-python). Thanks to the original author and:
+Thanks to the early contributors and:
 
 [FastAPI](https://fastapi.tiangolo.com/) ·
 [python-telegram-bot](https://github.com/python-telegram-bot/python-telegram-bot) ·
@@ -732,7 +732,7 @@ Based on [buyi06/tgstate-python](https://github.com/buyi06/tgstate-python). Than
 
 ### License
 
-[MIT License](LICENSE) © 2026 ispace
+[MIT License](LICENSE) © 2025 justhil · 2026 ispace
 
 ---
 
