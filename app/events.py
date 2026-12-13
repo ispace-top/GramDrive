@@ -46,6 +46,7 @@ def build_file_event(
     filesize: int | None = None,
     upload_date: str | None = None,
     short_id: str | None = None,
+    mime_type: str | None = None,
 ) -> dict:
     return {
         "action": action,
@@ -54,4 +55,5 @@ def build_file_event(
         "filesize": filesize,
         "upload_date": upload_date,
         "short_id": short_id,
+        "mime_type": mime_type,
     }

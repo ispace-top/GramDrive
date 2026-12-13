@@ -35,7 +35,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-tgstate-python is a Telegram-based private file storage system that transforms a Telegram channel/group into a powerful cloud storage and image hosting platform. It leverages Telegram's unlimited cloud storage to provide file management, sharing, and preview capabilities through a FastAPI web interface.
+GramDrive is a Telegram-based private file storage system that transforms a Telegram channel/group into a powerful cloud storage and image hosting platform. It leverages Telegram's unlimited cloud storage to provide file management, sharing, and preview capabilities through a FastAPI web interface.
 
 **Key Capabilities:**
 - Unlimited file storage via Telegram channels
@@ -56,8 +56,11 @@ python -m venv venv
 source venv/bin/activate  # Linux/macOS
 venv\Scripts\activate     # Windows
 
-# Install dependencies
+# Install runtime dependencies
 pip install -r requirements.txt
+
+# Or install dev/test dependencies
+pip install -r requirements-dev.txt
 
 # Configure environment (copy .env.example to .env and fill in values)
 cp .env.example .env
@@ -67,6 +70,9 @@ uvicorn app.main:app --reload
 
 # Run on custom port
 uvicorn app.main:app --reload --port 8080
+
+# Run tests
+pytest
 ```
 
 ### Code Quality
@@ -86,13 +92,13 @@ ruff format app/
 
 ```bash
 # Build image
-docker build -t tgstate-python .
+docker build -t gramdrive .
 
 # Run container
-docker run -d --name tgstate -p 8000:8000 -v tgstate-data:/app/data tgstate-python
+docker run -d --name gramdrive -p 8000:8000 -v gramdrive-data:/app/data gramdrive
 
 # View logs
-docker logs -f tgstate
+docker logs -f gramdrive
 ```
 
 ### Performance Testing
@@ -148,19 +154,30 @@ app/
 ├── bot_handler.py             # Telegram bot message handlers
 ├── events.py                  # Event pub/sub system (BroadcastEventBus)
 ├── pages.py                   # HTML template rendering
+├── version.py                 # Single source of the version number
 ├── api/
 │   ├── routes.py              # Router composition (mounts all sub-routers)
-│   ├── auth.py                # Login/logout endpoints
+│   ├── auth.py                # Login/logout, rate limiting
 │   ├── upload.py              # File upload with dual auth (session/API key)
 │   ├── files.py               # Download, delete, list files
+│   ├── downloads.py           # Auto-download config/local files/progress SSE
+│   ├── thumbnail.py           # Thumbnail endpoint
+│   ├── tags.py                # File tags
+│   ├── stats.py               # Dashboard statistics
 │   ├── settings.py            # Get/save/apply config, bot verification
 │   ├── sse.py                 # Server-sent events for real-time updates
 │   └── common.py              # Shared utilities, error handling
 ├── core/
-│   ├── config.py              # Pydantic settings, env var resolution
-│   └── http_client.py         # Application lifecycle, httpx client
+│   ├── config.py              # Pydantic settings, DB/env resolution, TTL cache
+│   ├── security.py            # Password hashing, constant-time compare
+│   ├── utils.py               # Filename/path safety, Range parsing
+│   ├── http_client.py         # Application lifecycle, httpx client
+│   └── logging_config.py      # Logging setup
 └── services/
-    └── telegram_service.py    # Telegram API integration (upload/download/delete)
+    ├── telegram_service.py    # Telegram API integration (upload/download/delete)
+    ├── download_service.py    # Background auto-download worker
+    ├── download_accelerator.py# Bounded-memory Range downloads
+    └── thumbnail_service.py   # Thumbnail generation and cache
 ```
 
 ### Key Data Flows
@@ -223,9 +240,9 @@ Telegram channel message → Bot Handler detects file/photo
 - Force download: Add `?download=1` query parameter
 
 **Range Requests:**
-- Full support for `audio/*` and `video/*` types
-- Returns `206 Partial Content` with `Accept-Ranges: bytes`
-- Enables seek/scrub in media players
+- Single (non-chunked) files: `206 Partial Content` after probing the remote for Range support
+- Chunked (≥19.5MB) files: streamed sequentially, Range/seek not supported
+- Local cached files: full Range support
 
 **HEAD Requests:**
 - Fully supported, returns same headers as GET
@@ -236,22 +253,23 @@ Telegram channel message → Bot Handler detects file/photo
 ### When Modifying Upload Logic
 - Always preserve the composite `{message_id}:{file_id}` format in database
 - Chunk threshold: 19.5MB (leave 0.5MB buffer below Telegram's 20MB limit)
-- Manifest format: `tgstate-blob\n{original_filename}\n{chunk_id1},{chunk_id2},...`
+- Manifest format: `tgstate-blob\n{original_filename}\n{chunk_id1}\n{chunk_id2}...`
 - Emit file event after database insert for real-time UI updates
 
 ### When Modifying Bot Handlers
 - Bot polling started in `app/core/http_client.py` lifespan
 - Can be restarted at runtime via `/api/app-config/apply` endpoint
 - Message handlers in `app/bot_handler.py`:
-  - File upload handler: Stores metadata and publishes event
+  - File upload handler: Stores metadata (no size filtering) and publishes event
   - Reply "get" handler: Responds with download links
-  - Message deletion handler: Syncs Telegram deletions to database
+  - Edited-message handler: best-effort cleanup for removed media
 
 ### When Modifying Configuration
-- Settings can come from database, environment variables, or defaults (in priority order)
-- Sensitive values (tokens, passwords) stored in database for runtime modification
-- Use `apply_runtime_settings()` in `config.py` to restart bot when needed
-- Password validation: Auto-trims whitespace on save
+- Settings come from database, environment variables, or defaults (in priority order)
+- Call `invalidate_settings_cache()` after saving settings (1-second TTL cache)
+- Use `apply_runtime_settings()` in `core/http_client.py` to restart the bot/downloader
+- Passwords are stored as PBKDF2-SHA256 hashes (`core/security.py`); never store or log plaintext
+- Version number has a single source: `app/version.py`
 
 ### When Working with Telegram Service
 - `telegram_service.py` is singleton-cached via `@lru_cache()`
@@ -261,14 +279,16 @@ Telegram channel message → Bot Handler detects file/photo
 
 ### When Adding New Endpoints
 - Mount routers in `app/api/routes.py`
-- Protected endpoints: Rely on global middleware authentication
-- Public endpoints: Add path prefix to middleware public_paths list
-- Async handlers: Use `httpx.AsyncClient` from `app.state.http_client`
+- Auth is centralized in `app/main.py`; all paths except `/login`, `/pwd`, `/welcome`,
+  `/static/*`, `/d/*`, `/share/*`, `/api/auth/*` require a session when a password is set
+- Public endpoints: extend `PUBLIC_PREFIXES` / `PUBLIC_PATHS` in `main.py`
+- Async handlers: use the shared client via `Depends(get_http_client)`
 
 ### Thread Safety
-- SQLite access wrapped in `threading.Lock()` in `database.py`
-- Connection created with `check_same_thread=False`
-- All database functions use context manager pattern
+- SQLite uses WAL (`journal_mode=WAL`) + `busy_timeout=30000`
+- Writes are serialized with `threading.Lock()` (`db_lock`); reads use independent connections without the lock
+- Each operation opens and closes its own connection; connections are never shared across threads
+- Blocking DB/file work in async code is offloaded with `asyncio.to_thread()`
 
 ## Configuration
 
@@ -293,7 +313,7 @@ BASE_URL=https://example.com   # For generated share links
 - **Server:** Uvicorn with standard extras
 - **Telegram:** python-telegram-bot 20.0+
 - **HTTP Client:** httpx (async)
-- **Database:** SQLite with thread-safe locking
+- **Database:** SQLite with WAL + serialized writes
 - **Templates:** Jinja2
 - **Real-time:** sse-starlette
 - **Config:** pydantic-settings
@@ -314,15 +334,22 @@ Run `ruff check --fix app/ && ruff format app/` before committing.
 1. **Don't modify file_id format** - Always use `{message_id}:{file_id}` composite format
 2. **Don't forget event publishing** - Emit events after DB changes for real-time UI updates
 3. **Don't skip chunk cleanup** - When deleting manifest files, parse and delete all chunks
-4. **Don't cache Telegram URLs** - They expire; fetch fresh URLs on each download request
+4. **Telegram URLs expire** - `get_download_url()` caches them for 5 minutes only; do not cache longer
 5. **Don't bypass middleware** - Let global middleware handle authentication logic
 6. **Thread safety** - Always use database functions (don't access connection directly)
+7. **Do not run multiple workers** - Bot polling, SSE buses and download queues are process-local
 
 ## Testing
 
-No formal test suite exists. For manual testing:
+Unit tests live in `tests/` and use temporary directories:
 
-1. Use Locust for load testing: `locust -f scripts/locustfile.py --host http://127.0.0.1:8000`
-2. Test Range requests: `curl -H "Range: bytes=0-1023" http://127.0.0.1:8000/d/{file_id}`
-3. Test SSE: `curl -N http://127.0.0.1:8000/api/file-updates` (requires auth)
-4. Test upload: `curl -F "file=@test.txt" http://127.0.0.1:8000/api/upload` (with session cookie)
+```bash
+pytest -q
+```
+
+Manual testing:
+
+1. Load test: `locust -f scripts/locustfile.py --host http://127.0.0.1:8000`
+2. Range requests: `curl -H "Range: bytes=0-1023" http://127.0.0.1:8000/d/{short_id}`
+3. SSE: `curl -N -b cookies.txt http://127.0.0.1:8000/api/file-updates`
+4. Upload: `curl -b cookies.txt -F "file=@test.txt" http://127.0.0.1:8000/api/upload`

@@ -1,340 +1,313 @@
+"""文件下载、列表与删除接口。"""
+
 from __future__ import annotations
 
-import asyncio
 import mimetypes
 import os
 from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .. import database
-from ..core.config import get_app_settings
 from ..core.http_client import get_http_client
 from ..core.logging_config import get_logger
+from ..core.utils import (
+    RangeNotSatisfiable,
+    parse_range_header,
+    safe_join,
+    sanitize_filename,
+)
 from ..services.download_accelerator import DownloadAccelerator
-from ..services.telegram_service import TelegramService, get_telegram_service
+from ..services.telegram_service import CHUNK_SIZE_BYTES, TelegramService, get_telegram_service
 from .common import http_error
 
 router = APIRouter()
 logger = get_logger(__name__)
 
+# 可在浏览器中直接预览的扩展名
+PREVIEWABLE_EXTENSIONS = (
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".webp",
+    ".bmp",
+    ".svg",
+    ".ico",
+    ".avif",
+    ".txt",
+    ".md",
+    ".json",
+    ".xml",
+    ".html",
+    ".css",
+    ".js",
+    ".py",
+    ".log",
+    ".mp4",
+    ".webm",
+    ".ogg",
+    ".mp3",
+    ".wav",
+    ".pdf",
+)
+
+_TEXT_EXTENSIONS = ("txt", "log", "md", "json", "yml", "yaml", "ini", "conf", "csv")
+
+
+def _guess_content_type(filename: str) -> str:
+    content_type, _ = mimetypes.guess_type(filename)
+    if not content_type:
+        ext = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
+        if ext in _TEXT_EXTENSIONS:
+            return "text/plain; charset=utf-8"
+        return "application/octet-stream"
+    if content_type.startswith("text/") and "charset" not in content_type:
+        return f"{content_type}; charset=utf-8"
+    return content_type
+
+
+def _content_disposition(filename: str, force_download: bool) -> str:
+    safe_name = sanitize_filename(filename)
+    is_previewable = safe_name.lower().endswith(PREVIEWABLE_EXTENSIONS)
+    disposition = "attachment" if force_download or not is_previewable else "inline"
+    return f"{disposition}; filename*=UTF-8''{quote(safe_name, safe='')}"
+
+
+# 这些类型的内联预览可能执行脚本，需要 CSP sandbox 隔离
+_SANDBOX_EXTENSIONS = {".html", ".htm", ".xhtml", ".svg", ".xml"}
+
+
+def _base_headers(filename: str, force_download: bool, file_size: int | None = None) -> dict:
+    safe_name = sanitize_filename(filename)
+    headers = {
+        "Content-Disposition": _content_disposition(filename, force_download),
+        "Content-Type": _guess_content_type(filename),
+        "X-Content-Type-Options": "nosniff",
+        "Accept-Ranges": "bytes",
+    }
+    if safe_name.lower().endswith(tuple(_SANDBOX_EXTENSIONS)):
+        headers["Content-Security-Policy"] = "sandbox"
+    if file_size is not None:
+        headers["Content-Length"] = str(file_size)
+    return headers
+
+
 async def serve_local_file(
     local_path: str,
     filename: str,
     request: Request,
-    force_download: bool = False
+    force_download: bool = False,
 ):
-    """
-    从本地文件系统提供文件，支持 Range 请求。
-
-    Args:
-        local_path: 本地文件完整路径
-        filename: 文件名
-        request: FastAPI Request 对象
-        force_download: 是否强制下载（而非预览）
-    """
-    if not os.path.exists(local_path):
+    """从本地磁盘提供文件，支持 Range 与 HEAD。"""
+    if not os.path.isfile(local_path):
         raise http_error(404, "本地文件不存在", code="local_file_not_found")
 
     file_size = os.path.getsize(local_path)
-    filename_encoded = quote(str(filename))
+    headers = _base_headers(filename, force_download, file_size)
 
-    # 1. Content-Type
-    content_type, _ = mimetypes.guess_type(filename)
-    if not content_type:
-        ext = filename.lower().split('.')[-1] if '.' in filename else ''
-        if ext in ('txt', 'log', 'md', 'json', 'yml', 'yaml', 'ini', 'conf'):
-             content_type = "text/plain; charset=utf-8"
-        else:
-             content_type = "application/octet-stream"
-    else:
-        if content_type.startswith("text/") and "charset" not in content_type:
-             content_type += "; charset=utf-8"
+    if request.method == "HEAD":
+        return Response(status_code=200, headers=headers)
 
-    # 2. Content-Disposition
-    preview_extensions = (
-        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".ico",
-        ".txt", ".md", ".json", ".xml", ".html", ".css", ".js", ".py", ".log",
-        ".mp4", ".mp3", ".webm", ".ogg", ".wav",
-        ".pdf"
-    )
+    try:
+        byte_range = parse_range_header(request.headers.get("Range"), file_size)
+    except RangeNotSatisfiable:
+        return Response(status_code=416, headers={"Content-Range": f"bytes */{file_size}"})
 
-    is_previewable = filename.lower().endswith(preview_extensions)
-    disposition_type = "attachment" if force_download else ("inline" if is_previewable else "attachment")
+    if byte_range:
+        start, end = byte_range
+        length = end - start + 1
+        headers.update(
+            {
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Content-Length": str(length),
+            }
+        )
 
-    common_headers = {
-        "Content-Disposition": f"{disposition_type}; filename*=UTF-8''{filename_encoded}",
-        "Content-Type": content_type,
+        async def range_streamer():
+            with open(local_path, "rb") as handle:
+                handle.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = handle.read(min(64 * 1024, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    yield chunk
+
+        return StreamingResponse(range_streamer(), status_code=206, headers=headers)
+
+    file_headers = {
+        "Content-Disposition": headers["Content-Disposition"],
         "X-Content-Type-Options": "nosniff",
         "Accept-Ranges": "bytes",
-        "Content-Length": str(file_size)
     }
+    if "Content-Security-Policy" in headers:
+        file_headers["Content-Security-Policy"] = headers["Content-Security-Policy"]
 
-    # HEAD 请求
-    if request.method == "HEAD":
-        return Response(status_code=200, headers=common_headers)
-
-    # Range 请求处理
-    range_header = request.headers.get("Range")
-    if range_header:
-        try:
-            unit, ranges = range_header.split("=")
-            if unit != "bytes":
-                raise ValueError
-            start_str, end_str = ranges.split("-")
-            start = int(start_str)
-            end = int(end_str) if end_str else file_size - 1
-
-            if start >= file_size:
-                return Response(status_code=416, headers={"Content-Range": f"bytes */{file_size}"})
-
-            if end >= file_size:
-                end = file_size - 1
-
-            length = end - start + 1
-
-            common_headers.update({
-                "Content-Range": f"bytes {start}-{end}/{file_size}",
-                "Content-Length": str(length)
-            })
-
-            async def range_streamer():
-                with open(local_path, "rb") as f:
-                    f.seek(start)
-                    remaining = length
-                    chunk_size = 64 * 1024  # 64KB chunks
-                    while remaining > 0:
-                        chunk = f.read(min(chunk_size, remaining))
-                        if not chunk:
-                            break
-                        yield chunk
-                        remaining -= len(chunk)
-
-            return StreamingResponse(range_streamer(), status_code=206, headers=common_headers)
-
-        except (ValueError, Exception):
-            pass  # Fallback to full content
-
-    # 完整文件响应（使用 FileResponse 更高效）
     return FileResponse(
         local_path,
-        media_type=content_type,
-        filename=filename,
-        headers={
-            "Content-Disposition": f"{disposition_type}; filename*=UTF-8''{filename_encoded}",
-            "X-Content-Type-Options": "nosniff",
-            "Accept-Ranges": "bytes"
-        }
+        media_type=headers["Content-Type"],
+        headers=file_headers,
     )
+
+
+async def _stream_sources(
+    sources: list[str], client: httpx.AsyncClient, byte_range: tuple[int, int] | None = None
+):
+    """按顺序流式输出一个或多个远程文件。"""
+    for index, source in enumerate(sources):
+        headers = None
+        if byte_range and index == 0:
+            start, end = byte_range
+            headers = {"Range": f"bytes={start}-{end}"}
+
+        async with client.stream("GET", source, headers=headers, follow_redirects=True) as response:
+            response.raise_for_status()
+            async for chunk in response.aiter_bytes(64 * 1024):
+                yield chunk
+
 
 async def serve_file(
     file_id: str,
     filename: str,
+    filesize: int | None,
     telegram_service: TelegramService,
     client: httpx.AsyncClient,
     request: Request,
-    force_download: bool = False
+    force_download: bool = False,
 ):
-    """
-    Common logic to serve a file given its file_id (composite) and filename.
-    Supports Range requests, Content-Disposition customization.
-    """
-    try:
+    """从 Telegram 提供文件，支持分块文件、Range、HEAD 与并发加速。"""
+    if ":" in file_id:
         _, real_file_id = file_id.split(":", 1)
-    except ValueError:
+    else:
         real_file_id = file_id
 
-    download_url = await telegram_service.get_download_url(real_file_id)
-    if not download_url:
+    # HEAD 请求无需访问 Telegram，直接使用数据库中的元数据
+    if request.method == "HEAD":
+        return Response(status_code=200, headers=_base_headers(filename, force_download, filesize))
+
+    is_large = bool(filesize and filesize >= CHUNK_SIZE_BYTES)
+    sources: list[str] | None
+    if is_large:
+        sources = await telegram_service.get_download_sources(client, real_file_id)
+    else:
+        url = await telegram_service.get_download_url(real_file_id)
+        sources = [url] if url else None
+
+    if not sources:
         raise http_error(404, "文件未找到或下载链接已过期。", code="file_not_found")
 
-    # --- Header Preparation ---
-    filename_encoded = quote(str(filename))
-
-    # 1. Content-Type
-    content_type, _ = mimetypes.guess_type(filename)
-    if not content_type:
-        # 兜底逻辑
-        ext = filename.lower().split('.')[-1] if '.' in filename else ''
-        if ext in ('txt', 'log', 'md', 'json', 'yml', 'yaml', 'ini', 'conf'):
-             content_type = "text/plain; charset=utf-8"
-        else:
-             content_type = "application/octet-stream"
-    else:
-        # 如果是 text 类型，补充 charset
-        if content_type.startswith("text/") and "charset" not in content_type:
-             content_type += "; charset=utf-8"
-
-    # 2. Content-Disposition
-    # 定义可预览类型白名单
-    preview_extensions = (
-        # Images
-        ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".ico",
-        # Text/Code
-        ".txt", ".md", ".json", ".xml", ".html", ".css", ".js", ".py", ".log",
-        # Media
-        ".mp4", ".mp3", ".webm", ".ogg", ".wav",
-        # Documents
-        ".pdf"
-    )
-
-    is_previewable = filename.lower().endswith(preview_extensions)
-
-    if force_download:
-        disposition_type = "attachment"
-    else:
-        disposition_type = "inline" if is_previewable else "attachment"
-
-    common_headers = {
-        "Content-Disposition": f"{disposition_type}; filename*=UTF-8''{filename_encoded}",
-        "Content-Type": content_type,
-        "X-Content-Type-Options": "nosniff",
-        "Accept-Ranges": "bytes"
-    }
-
-    # --- Range Handling ---
+    headers = _base_headers(filename, force_download)
     range_header = request.headers.get("Range")
 
-    # First, peek content to check if it's a manifest (TG split file)
-    # We only read a small chunk to identify manifest
+    # 分块文件：无法随机定位，忽略 Range 但内容仍完整
+    if len(sources) > 1:
+        if filesize:
+            headers["Content-Length"] = str(filesize)
+        return StreamingResponse(_stream_sources(sources, client), headers=headers)
+
+    download_url = sources[0]
+    accelerator: DownloadAccelerator | None = None
+    effective_size = filesize
+    range_supported = False
+
+    # 仅对 Range 请求或大文件做一次探测，确认服务端是否真正支持断点续传
+    if range_header or (filesize and filesize > 5 * 1024 * 1024):
+        threads = int(database.get_app_settings_from_db().get("DOWNLOAD_THREADS") or 4)
+        accelerator = DownloadAccelerator(client, threads)
+        probed_size = await accelerator.probe(download_url, filesize)
+        if probed_size:
+            effective_size = probed_size
+            range_supported = True
+
+    if range_header and effective_size and range_supported:
+        try:
+            byte_range = parse_range_header(range_header, effective_size)
+        except RangeNotSatisfiable:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{effective_size}"})
+
+        if byte_range:
+            start, end = byte_range
+            headers.update(
+                {
+                    "Content-Range": f"bytes {start}-{end}/{effective_size}",
+                    "Content-Length": str(end - start + 1),
+                }
+            )
+            return StreamingResponse(
+                _stream_sources([download_url], client, byte_range),
+                status_code=206,
+                headers=headers,
+            )
+
+    if effective_size:
+        headers["Content-Length"] = str(effective_size)
+
+    # 大文件整文件下载时尝试多连接加速
+    if (
+        accelerator
+        and range_supported
+        and effective_size
+        and effective_size > 5 * 1024 * 1024
+        and not range_header
+        and accelerator.thread_count > 1
+    ):
+        return StreamingResponse(accelerator.stream(download_url, effective_size), headers=headers)
+
+    return StreamingResponse(_stream_sources([download_url], client), headers=headers)
+
+
+def _should_count_download(request: Request) -> bool:
+    """Range 续传请求不重复计数，避免统计被播放器刷高。"""
+    if request.method != "GET":
+        return False
+    range_header = request.headers.get("Range")
+    if not range_header:
+        return True
+    return range_header.strip().lower().startswith("bytes=0-")
+
+
+async def _serve_meta(
+    meta: dict,
+    request: Request,
+    client: httpx.AsyncClient,
+    *,
+    filename: str | None = None,
+    force_download: bool = False,
+):
+    """优先从本地磁盘提供文件，否则回源 Telegram。"""
+    local_path = meta.get("local_path") or ""
+    if local_path and not local_path.startswith("__"):
+        settings = database.get_app_settings_from_db()
+        download_dir = settings.get("DOWNLOAD_DIR") or database.DEFAULT_DOWNLOAD_DIR
+        full_path = safe_join(download_dir, local_path)
+        if full_path and os.path.isfile(full_path):
+            logger.debug("【本地文件】从本地提供文件: %s", meta["filename"])
+            return await serve_local_file(
+                full_path, filename or meta["filename"], request, force_download
+            )
+        logger.warning("【本地文件】数据库记录存在但文件缺失: %s", full_path)
+
     try:
-        # Use a separate request for head check to avoid consuming the stream
-        # However, getting Content-Length for Range support is tricky with TG API if we don't know it.
-        # DB has `filesize`, let's use it if possible, but serve_file signature relies on passing it or fetching.
-        # Here we just fetch head.
+        telegram_service = get_telegram_service()
+    except Exception as exc:
+        raise http_error(
+            503, "未配置 BOT_TOKEN/CHANNEL_NAME，下载不可用", code="cfg_missing"
+        ) from exc
 
-        # Optimization: We need to know if it's manifest.
-        # Note: If it's a HEAD request from client, we still might need to fetch a bit from TG to know if it's manifest.
-        # But if we just want to return headers for a simple file, maybe we can skip?
-        # No, because if it's manifest, content-type and size are different (manifest is text, real file is binary).
-        # So we MUST fetch head from TG even for HEAD request.
-
-        head_resp = await client.get(download_url, headers={"Range": "bytes=0-127"})
-        head_resp.raise_for_status()
-        first_bytes = head_resp.content
-    except httpx.RequestError as e:
-        raise http_error(503, "无法连接到 Telegram 服务器。", code="tg_unreachable", details=str(e)) from e
-
-    # Check for manifest (large file split)
-    if first_bytes.startswith(b"tgstate-blob\n"):
-        # Manifest processing (No Range support for split files yet, complex to implement)
-        manifest_resp = await client.get(download_url)
-        manifest_resp.raise_for_status()
-        manifest_content = manifest_resp.content
-
-        lines = manifest_content.decode("utf-8").strip().split("\n")
-        if len(lines) < 3:
-            raise http_error(500, "清单文件格式错误。", code="manifest_invalid")
-        # original_filename = lines[1]
-        chunk_file_ids = [cid for cid in lines[2:] if cid.strip()]
-
-        # Force attachment for split files usually, but respect user preference if previewable (e.g. large video?)
-        # For now, let's keep basic logic. Streaming split files with Range is hard.
-        # We will serve it sequentially without Range support for now.
-
-        if request.method == "HEAD":
-             return Response(status_code=200, headers=common_headers)
-
-        return StreamingResponse(
-            stream_chunks(chunk_file_ids, telegram_service, client),
-            headers=common_headers
-        )
-
-    # Standard Single File
-
-    # Get total size for Range
-    async def get_remote_file_size():
-        # Try HEAD
-        try:
-             h_resp = await client.head(download_url)
-             if h_resp.headers.get("Content-Length"):
-                 return int(h_resp.headers["Content-Length"])
-        except Exception:
-             pass
-        return None
-
-    file_size = await get_remote_file_size()
-
-    # Multi-threaded download acceleration for full file downloads
-    settings = get_app_settings()
-    thread_count = settings.get("DOWNLOAD_THREADS", 4)
-    use_acceleration = (
-        thread_count > 1
-        and file_size
-        and file_size > 5 * 1024 * 1024  # >5MB
-        and request.method != "HEAD"
-        and not range_header  # Only for full downloads
+    return await serve_file(
+        meta["file_id"],
+        filename or meta["filename"],
+        meta.get("filesize"),
+        telegram_service,
+        client,
+        request,
+        force_download,
     )
-
-    if use_acceleration:
-        accelerator = DownloadAccelerator(client, thread_count)
-        supports_range, _ = await accelerator.supports_range_requests(download_url)
-
-        if supports_range:
-            async def accelerated_streamer():
-                async for chunk in accelerator.accelerated_download(download_url, file_size):
-                    yield chunk
-
-            if file_size:
-                common_headers["Content-Length"] = str(file_size)
-
-            return StreamingResponse(accelerated_streamer(), headers=common_headers)
-
-    # Handle Range (Only for GET)
-    if range_header and file_size and request.method != "HEAD":
-        # Parse Range: bytes=0-1024
-        try:
-            unit, ranges = range_header.split("=")
-            if unit != "bytes":
-                raise ValueError
-            start_str, end_str = ranges.split("-")
-            start = int(start_str)
-            end = int(end_str) if end_str else file_size - 1
-
-            if start >= file_size:
-                return Response(status_code=416, headers={"Content-Range": f"bytes */{file_size}"})
-
-            # Correct end if out of bounds
-            if end >= file_size:
-                end = file_size - 1
-
-            length = end - start + 1
-
-            common_headers.update({
-                "Content-Range": f"bytes {start}-{end}/{file_size}",
-                "Content-Length": str(length)
-            })
-
-            # Stream partial content
-            async def range_streamer():
-                async with client.stream("GET", download_url, headers={"Range": f"bytes={start}-{end}"}) as resp:
-                    resp.raise_for_status()
-                    async for chunk in resp.aiter_bytes():
-                        yield chunk
-
-            return StreamingResponse(range_streamer(), status_code=206, headers=common_headers)
-
-        except (ValueError, Exception):
-            # Fallback to full content if Range parsing fails
-            pass
-
-    # Full content stream
-    if file_size:
-        common_headers["Content-Length"] = str(file_size)
-
-    if request.method == "HEAD":
-        return Response(status_code=200, headers=common_headers)
-
-    async def single_file_streamer():
-        async with client.stream("GET", download_url) as resp:
-            resp.raise_for_status()
-            async for chunk in resp.aiter_bytes():
-                yield chunk
-
-    return StreamingResponse(single_file_streamer(), headers=common_headers)
 
 
 @router.api_route("/d/{file_id}/{filename}", methods=["GET", "HEAD"])
@@ -342,68 +315,48 @@ async def download_file_legacy(
     file_id: str,
     filename: str,
     request: Request,
-    download: str | None = Query(None), # ?download=1
+    download: str | None = Query(None),
     client: httpx.AsyncClient = Depends(get_http_client),
 ):
-    """
-    Legacy route for downloading files using explicit file_id and filename.
-    """
-    try:
-        telegram_service = get_telegram_service()
-    except Exception as e:
-        raise http_error(503, "未配置 BOT_TOKEN/CHANNEL_NAME，下载不可用", code="cfg_missing") from e
+    """兼容旧格式：``/d/{file_id}/{filename}``。"""
+    # 分享页生成的链接是 /d/{short_id}/{filename}，需要先解析出真实的复合 file_id
+    meta = database.get_file_by_id(file_id)
+    if not meta:
+        raise http_error(404, "文件不存在", code="file_not_found")
 
-    # 增加下载计数（仅GET请求）
-    if request.method == "GET":
-        database.increment_download_count(file_id)
+    if _should_count_download(request):
+        database.increment_download_count(meta["file_id"])
 
-    force_download = download == "1" or download == "true"
-    return await serve_file(file_id, filename, telegram_service, client, request, force_download)
+    return await _serve_meta(
+        meta,
+        request,
+        client,
+        filename=filename,
+        force_download=download in ("1", "true"),
+    )
 
 
 @router.api_route("/d/{identifier}", methods=["GET", "HEAD"])
 async def download_file_short(
     identifier: str,
     request: Request,
-    download: str | None = Query(None), # ?download=1
+    download: str | None = Query(None),
     client: httpx.AsyncClient = Depends(get_http_client),
 ):
-    """
-    New route for downloading files using short_id (or checking file_id).
-    优先从本地文件系统读取，避免频繁访问 Telegram API。
-    """
-    # Lookup metadata
+    """通过 short_id 或 file_id 下载，本地文件优先。"""
     meta = database.get_file_by_id(identifier)
     if not meta:
-         raise http_error(404, "文件不存在", code="file_not_found")
+        raise http_error(404, "文件不存在", code="file_not_found")
 
-    # 增加下载计数（仅GET请求）
-    if request.method == "GET":
-        database.increment_download_count(meta['file_id'])
+    if _should_count_download(request):
+        database.increment_download_count(meta["file_id"])
 
-    # 优先从本地文件系统读取
-    if meta.get('local_path'):
-        local_path_value = meta['local_path']
-        # 跳过占位符标记（__downloading_, __error_）
-        if not local_path_value.startswith('__'):
-            from ..core.config import get_app_settings
-            settings = get_app_settings()
-            download_dir = settings.get('DOWNLOAD_DIR', '/app/downloads')
-            full_local_path = os.path.join(download_dir, local_path_value)
-
-            if os.path.exists(full_local_path):
-                logger.info(f"【本地文件】从本地提供文件: {meta['filename']}")
-                return await serve_local_file(full_local_path, meta['filename'], request, download == "1" or download == "true")
-
-    # Fallback: 从 Telegram 流式传输（如果本地不可用）
-    logger.warning(f"【Telegram流式】本地文件不存在，从 Telegram 提供: {meta['filename']}")
-    try:
-        telegram_service = get_telegram_service()
-    except Exception as e:
-        raise http_error(503, "未配置 BOT_TOKEN/CHANNEL_NAME，下载不可用", code="cfg_missing") from e
-
-    force_download = download == "1" or download == "true"
-    return await serve_file(meta['file_id'], meta['filename'], telegram_service, client, request, force_download)
+    return await _serve_meta(
+        meta,
+        request,
+        client,
+        force_download=download in ("1", "true"),
+    )
 
 
 @router.get("/api/files")
@@ -411,47 +364,55 @@ async def get_files_list(
     category: str | None = Query(None),
     sort_by: str | None = Query(None, pattern="^(filename|filesize|upload_date)$"),
     sort_order: str | None = Query(None, pattern="^(asc|desc)$"),
-    local_only: bool = Query(False, description="是否只返回本地已下载的文件")
+    local_only: bool = Query(False, description="是否只返回本地已下载的文件"),
+    search: str | None = Query(None, max_length=200, description="按文件名搜索"),
 ):
-    # Pass parameters to get_all_files
+    settings = database.get_app_settings_from_db()
     return database.get_all_files(
-        category=category, sort_by=sort_by, sort_order=sort_order, local_only=local_only
+        category=category,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        local_only=local_only,
+        search=search,
+        max_retries=int(settings.get("DOWNLOAD_MAX_RETRIES") or database.DEFAULT_MAX_RETRIES),
     )
 
 
 @router.delete("/api/files/{file_id}")
-async def delete_file(
-    file_id: str,
-):
+async def delete_file(file_id: str):
     try:
         telegram_service = get_telegram_service()
-    except Exception as e:
+    except Exception as exc:
         logger.error("【删除】配置缺失：无法初始化 Telegram 服务")
-        raise http_error(503, "未配置 BOT_TOKEN/CHANNEL_NAME，删除不可用", code="cfg_missing") from e
+        raise http_error(
+            503, "未配置 BOT_TOKEN/CHANNEL_NAME，删除不可用", code="cfg_missing"
+        ) from exc
 
-    logger.info(f"【删除】请求删除文件。文件ID: {file_id}")
+    logger.info("【删除】请求删除文件: %s", file_id)
     delete_result = await telegram_service.delete_file_with_chunks(file_id)
 
-    if delete_result.get("main_message_deleted"):
-        was_deleted_from_db = database.delete_file_metadata(file_id)
-        delete_result["db_status"] = "deleted" if was_deleted_from_db else "not_found_in_db"
-    else:
-        # 即使 Telegram 删除失败（可能已手动删除），我们也尝试从 DB 删除，避免死数据
-        logger.warning(f"【删除】Telegram 删除报告失败 ({delete_result.get('error')})，但尝试强制清理 DB。文件ID: {file_id}")
-        was_deleted_from_db = database.delete_file_metadata(file_id)
-        delete_result["db_status"] = "force_deleted" if was_deleted_from_db else "not_found_in_db"
+    # 无论 Telegram 侧结果如何，都清理数据库记录，避免留下不可用的死数据
+    was_deleted = database.delete_file_metadata(file_id)
+    delete_result["db_status"] = "deleted" if was_deleted else "not_found_in_db"
 
-    # 只要 DB 删除了，或者 TG 删除了，我们都视为成功
-    if delete_result.get("status") == "success" or delete_result.get("db_status") in ("deleted", "force_deleted"):
-        logger.info(f"【删除】删除操作完成。文件ID: {file_id}，状态: {delete_result.get('db_status')}")
-        return {"status": "ok", "message": f"文件 {file_id} 已删除。", "details": delete_result}
+    if delete_result.get("status") == "success" or was_deleted:
+        return {
+            "status": "ok",
+            "message": f"文件 {file_id} 已删除。",
+            "details": delete_result,
+        }
 
     if delete_result.get("status") == "partial_failure":
-        logger.warning(f"【删除】删除部分失败。文件ID: {file_id}，详情: {delete_result}")
-        raise http_error(500, f"文件 {file_id} 删除部分失败。", code="delete_partial_failure", details=delete_result)
+        raise http_error(
+            500,
+            f"文件 {file_id} 删除部分失败。",
+            code="delete_partial_failure",
+            details=delete_result,
+        )
 
-    logger.warning(f"【删除】删除失败。文件ID: {file_id}，错误: {delete_result}")
-    raise http_error(400, f"删除文件 {file_id} 时出错。", code="delete_failed", details=delete_result)
+    raise http_error(
+        400, f"删除文件 {file_id} 时出错。", code="delete_failed", details=delete_result
+    )
 
 
 class BatchDeleteRequest(BaseModel):
@@ -459,59 +420,24 @@ class BatchDeleteRequest(BaseModel):
 
 
 @router.post("/api/batch_delete")
-async def batch_delete_files(
-    request_data: BatchDeleteRequest,
-):
+async def batch_delete_files(request_data: BatchDeleteRequest):
     try:
         get_telegram_service()
-    except Exception as e:
-        logger.error("【批量删除】配置缺失：无法初始化 Telegram 服务")
-        raise http_error(503, "未配置 BOT_TOKEN/CHANNEL_NAME，批量删除不可用", code="cfg_missing") from e
+    except Exception as exc:
+        raise http_error(
+            503, "未配置 BOT_TOKEN/CHANNEL_NAME，批量删除不可用", code="cfg_missing"
+        ) from exc
 
-    logger.info(f"【批量删除】开始批量删除。文件数: {len(request_data.file_ids)}")
-
-    successful_deletions = []
-    failed_deletions = []
+    logger.info("【批量删除】开始，文件数: %d", len(request_data.file_ids))
+    deleted: list[dict] = []
+    failed: list[dict] = []
 
     for file_id in request_data.file_ids:
         try:
-            response = await delete_file(file_id)
-            successful_deletions.append(response)
-        except Exception as e:
-            logger.warning(f"【批量删除】单个文件删除失败。文件ID: {file_id}，错误: {str(e)}")
-            if hasattr(e, "detail"):
-                failed_deletions.append(e.detail)
-            else:
-                failed_deletions.append({"file_id": file_id, "error": str(e)})
+            deleted.append(await delete_file(file_id))
+        except Exception as exc:
+            detail = getattr(exc, "detail", None) or {"file_id": file_id, "error": str(exc)}
+            failed.append(detail)
 
-    logger.info(f"【批量删除】批量删除完成。成功: {len(successful_deletions)}，失败: {len(failed_deletions)}")
-    return {"status": "completed", "deleted": successful_deletions, "failed": failed_deletions}
-
-
-async def stream_chunks(chunk_composite_ids, telegram_service: TelegramService, client: httpx.AsyncClient):
-    for chunk_id in chunk_composite_ids:
-        try:
-            _, actual_chunk_id = chunk_id.split(":", 1)
-        except (ValueError, IndexError):
-            continue
-
-        chunk_url = await telegram_service.get_download_url(actual_chunk_id)
-        if not chunk_url:
-            continue
-
-        try:
-            async with client.stream("GET", chunk_url) as chunk_resp:
-                if chunk_resp.status_code != 200:
-                    await asyncio.sleep(1)
-                    chunk_url = await telegram_service.get_download_url(actual_chunk_id)
-                    if not chunk_url:
-                        break
-                    async with client.stream("GET", chunk_url) as retry_resp:
-                        retry_resp.raise_for_status()
-                        async for chunk_data in retry_resp.aiter_bytes():
-                            yield chunk_data
-                else:
-                    async for chunk_data in chunk_resp.aiter_bytes():
-                        yield chunk_data
-        except httpx.RequestError:
-            break
+    logger.info("【批量删除】完成。成功: %d，失败: %d", len(deleted), len(failed))
+    return {"status": "completed", "deleted": deleted, "failed": failed}

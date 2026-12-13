@@ -32,4 +32,3 @@ async def file_updates(request: Request):
             await file_update_queue.unsubscribe(subscriber_queue)
 
     return EventSourceResponse(event_generator())
-

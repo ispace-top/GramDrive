@@ -1,12 +1,15 @@
+"""API 公共工具：统一错误结构与上传鉴权。"""
+
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
 from fastapi import HTTPException, Request
 
 from .. import database
-from ..core.config import get_active_password
+from ..core.security import constant_time_equals
 from .auth import COOKIE_NAME
 
 logger = logging.getLogger(__name__)
@@ -19,43 +22,32 @@ def error_payload(message: str, *, code: str = "error", details: Any | None = No
     return payload
 
 
-def http_error(status_code: int, message: str, *, code: str = "error", details: Any | None = None) -> HTTPException:
-    return HTTPException(status_code=status_code, detail=error_payload(message, code=code, details=details))
+def http_error(
+    status_code: int, message: str, *, code: str = "error", details: Any | None = None
+) -> HTTPException:
+    return HTTPException(
+        status_code=status_code, detail=error_payload(message, code=code, details=details)
+    )
 
 
-def ensure_upload_auth(request: Request, app_settings: dict, submitted_key: str | None) -> None:
+async def ensure_upload_auth(
+    request: Request, app_settings: dict, submitted_key: str | None
+) -> None:
+    """校验上传权限：会话 Cookie 或 PicGo API Key 任一通过即可。"""
     picgo_api_key = app_settings.get("PICGO_API_KEY")
-    web_password_set = bool(app_settings.get("PASS_WORD") or get_active_password())
+    web_password_set = bool(app_settings.get("PASS_WORD"))
 
-    # 检查会话认证
-    session_id = request.cookies.get(COOKIE_NAME)
-    is_authenticated_via_session = session_id and database.get_session(session_id)
-
-    # 检查 API Key 认证
-    is_authenticated_via_api_key = picgo_api_key and (picgo_api_key == submitted_key)
-
-    # 场景 1: 完全开放 (无密码, 无 PicGo API Key)
+    # 完全开放（未设置密码，也未设置 API Key）
     if not web_password_set and not picgo_api_key:
         return
 
-    # 场景 2: 已通过会话认证 (优先考虑)
-    if is_authenticated_via_session:
+    session_id = request.cookies.get(COOKIE_NAME)
+    if session_id and await asyncio.to_thread(database.get_session, session_id):
         return
 
-    # 场景 3: 已通过 API Key 认证
-    if is_authenticated_via_api_key:
+    if constant_time_equals(picgo_api_key, submitted_key):
         return
 
-    # 如果到达这里，说明会话和 API Key 认证都未通过
-    # 根据配置，抛出特定的错误
-    if web_password_set: # 如果设置了网页密码，但未通过会话认证
+    if web_password_set:
         raise http_error(401, "需要网页登录", code="login_required")
-
-    if picgo_api_key: # 如果设置了 PicGo API Key，但未通过 API Key 认证
-        raise http_error(401, "无效的 API 密钥", code="invalid_api_key")
-
-    # 默认 fallback，理论上不应该到达这里，除非既没有密码也没有 API Key (已在场景1处理)
-    # 或者配置有问题
-    raise http_error(401, "未经授权的上传请求", code="unauthorized_upload")
-
-
+    raise http_error(401, "无效的 API 密钥", code="invalid_api_key")

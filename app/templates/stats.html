@@ -245,6 +245,14 @@
 </style>
 
 <script>
+function escapeHtml(value) {
+    return String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 let statsData = null;
 let currentSource = 'cloud'; // 'cloud' or 'local'
 
@@ -346,7 +354,7 @@ function renderStats() {
                 ${index + 1}
             </div>
             <div class="popular-file-info">
-                <div class="popular-file-name" title="${file.filename}">${file.filename}</div>
+                <div class="popular-file-name" title="${escapeHtml(file.filename)}">${escapeHtml(file.filename)}</div>
                 <div class="popular-file-meta">${file.filesize_formatted}</div>
             </div>
             <div class="popular-file-downloads">${file.download_count}</div>

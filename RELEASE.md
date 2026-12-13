@@ -33,16 +33,21 @@
 
 ### 1. 更新版本号
 
-编辑 `app/version.py` 文件：
+编辑 `app/version.py` 文件，并同步 `pyproject.toml` 中的 `version`：
 
 ```python
 __version__ = "1.0.1"  # 修改为新版本号
 ```
 
+```toml
+[project]
+version = "1.0.1"
+```
+
 ### 2. 提交更改
 
 ```bash
-git add app/version.py
+git add app/version.py pyproject.toml
 git commit -m "chore: 发布版本 1.0.1"
 git push origin main
 ```
@@ -66,8 +71,8 @@ git push origin v1.0.1
 
 ```bash
 # 本地构建（可选）
-docker build -t ispacetop/gramdrive:1.0.1 .
-docker push ispacetop/gramdrive:1.0.1
+docker build -t gramdrive:1.0.1 .
+docker push <你的 Docker Hub 用户名>/gramdrive:1.0.1
 
 # 或等待 GitHub Actions 自动构建
 ```

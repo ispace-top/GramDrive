@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import UTC
 from urllib.parse import quote
@@ -12,6 +13,7 @@ from .services.telegram_service import get_telegram_service
 
 logger = get_logger(__name__)
 
+
 def _get_bot_settings(context: ContextTypes.DEFAULT_TYPE) -> dict:
     """获取最新的应用设置。"""
     # 直接从数据库读取以确保获取到的是最新值，而不是启动时的快照
@@ -19,7 +21,6 @@ def _get_bot_settings(context: ContextTypes.DEFAULT_TYPE) -> dict:
         return database.get_app_settings_from_db()
     except Exception:
         return {}
-
 
 
 async def handle_new_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -38,21 +39,26 @@ async def handle_new_file(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     # 2. 检查消息来源是否为指定的频道/群组
     channel_identifier = settings.get("CHANNEL_NAME")
     if not channel_identifier:
-        logger.warning("【Bot】CHANNEL_NAME 未设置，无法处理文件。消息ID: %d", message.message_id if message else 'unknown')
+        logger.warning(
+            "【Bot】CHANNEL_NAME 未设置，无法处理文件。消息ID: %d",
+            message.message_id if message else "unknown",
+        )
         return
 
     chat = message.chat
     is_allowed = False
     # 检查是公开频道 (e.g., "@username") 还是私密频道 (e.g., "-100123456789")
-    if channel_identifier.startswith('@'):
-        if chat.username and chat.username == channel_identifier.lstrip('@'):
+    if channel_identifier.startswith("@"):
+        if chat.username and chat.username == channel_identifier.lstrip("@"):
             is_allowed = True
     else:
         if str(chat.id) == channel_identifier:
             is_allowed = True
 
     if not is_allowed:
-        logger.debug(f"【Bot】消息来自未授权的聊天。聊天ID: {chat.id}，消息ID: {message.message_id}")
+        logger.debug(
+            f"【Bot】消息来自未授权的聊天。聊天ID: {chat.id}，消息ID: {message.message_id}"
+        )
         return
 
     # 3. 确定文件/照片信息
@@ -62,7 +68,7 @@ async def handle_new_file(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
     if message.document:
         file_obj = message.document
-        file_name = file_obj.file_name
+        file_name = file_obj.file_name or f"document_{message.message_id}"
         mime_type = file_obj.mime_type
         logger.debug(f"【Bot】检测到文档。文件名: {file_name}，mime_type: {mime_type}")
     elif message.photo:
@@ -70,13 +76,15 @@ async def handle_new_file(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         file_obj = message.photo[-1]
         # 为照片创建一个默认文件名
         file_name = f"photo_{message.message_id}.jpg"
-        mime_type = "image/jpeg" # PhotoSize object does not have mime_type, so we hardcode it
+        mime_type = "image/jpeg"  # PhotoSize object does not have mime_type, so we hardcode it
         logger.debug(f"【Bot】检测到照片。文件名: {file_name}")
     elif message.video:
         file_obj = message.video
         file_name = file_obj.file_name or f"video_{message.message_id}.mp4"
         mime_type = file_obj.mime_type
-        logger.debug(f"【Bot】检测到视频。文件名: {file_name}，mime_type: {mime_type}，大小: {file_obj.file_size} bytes")
+        logger.debug(
+            f"【Bot】检测到视频。文件名: {file_name}，mime_type: {mime_type}，大小: {file_obj.file_size} bytes"
+        )
     elif message.audio:
         file_obj = message.audio
         file_name = file_obj.file_name or f"audio_{message.message_id}.mp3"
@@ -91,24 +99,27 @@ async def handle_new_file(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             logger.debug(f"【Bot】跳过清单文件。文件名: {file_name}")
             return
 
-        # 从设置中获取最大文件大小限制（默认 10GB）
-        max_file_size = settings.get("DOWNLOAD_MAX_SIZE", 10 * 1024 * 1024 * 1024)
-        file_size_mb = file_obj.file_size / 1024 / 1024
-        max_size_mb = max_file_size / 1024 / 1024
-
-        if file_obj.file_size >= max_file_size:
-            logger.warning(f"【Bot】文件过大，跳过处理。文件名: {file_name}，大小: {file_size_mb:.2f}MB（限制: {max_size_mb:.2f}MB）")
-            return
+        # 注意：这里不按 DOWNLOAD_MAX_SIZE 过滤。该配置只控制“是否自动下载到本地”，
+        # 若用它过滤元数据登记，会导致大文件既不显示也无法分享。
+        file_size = file_obj.file_size or 0
+        file_size_mb = file_size / 1024 / 1024
 
         # 使用复合ID "message_id:file_id"
         composite_id = f"{message.message_id}:{file_obj.file_id}"
-        logger.info(f"【Bot】处理新文件。文件名: {file_name}，大小: {file_size_mb:.2f}MB，mime_type: {mime_type}，消息ID: {message.message_id}")
+        logger.info(
+            "【Bot】处理新文件。文件名: %s，大小: %.2fMB，mime_type: %s，消息ID: %s",
+            file_name,
+            file_size_mb,
+            mime_type,
+            message.message_id,
+        )
 
-        short_id = database.add_file_metadata(
-            filename=file_name,
-            file_id=composite_id,
-            filesize=file_obj.file_size,
-            mime_type=mime_type
+        short_id = await asyncio.to_thread(
+            database.add_file_metadata,
+            file_name,
+            composite_id,
+            file_size,
+            mime_type,
         )
 
         upload_date = message.date.astimezone(UTC).isoformat()
@@ -116,11 +127,13 @@ async def handle_new_file(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             action="add",
             file_id=composite_id,
             filename=file_name,
-            filesize=file_obj.file_size,
+            filesize=file_size,
             upload_date=upload_date,
             short_id=short_id,
+            mime_type=mime_type,
         )
         await file_update_queue.put(json.dumps(file_event))
+
 
 async def handle_get_reply(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """
@@ -140,7 +153,7 @@ async def handle_get_reply(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     replied_message = update.message.reply_to_message
     document = replied_message.document or replied_message.photo[-1]
     file_id = document.file_id
-    file_name = getattr(document, "file_name", f"photo_{replied_message.message_id}.jpg")
+    file_name = getattr(document, "file_name", None) or f"photo_{replied_message.message_id}.jpg"
     settings = _get_bot_settings(context)
 
     final_file_id = f"{replied_message.message_id}:{file_id}"
@@ -149,7 +162,11 @@ async def handle_get_reply(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     # 如果是清单文件，我们需要解析它以获取原始文件名
     if file_name.endswith(".manifest"):
         telegram_service = get_telegram_service()
-        ok, original_filename, error_message = await telegram_service.try_get_manifest_original_filename(file_id)
+        (
+            ok,
+            original_filename,
+            error_message,
+        ) = await telegram_service.try_get_manifest_original_filename(file_id)
         if not ok:
             await update.message.reply_text(f"错误：解析清单文件失败：{error_message}")
             return
@@ -166,6 +183,7 @@ async def handle_get_reply(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     await update.message.reply_text(reply_text)
 
+
 async def handle_deleted_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """
     处理消息删除事件，同步删除数据库中的文件记录。
@@ -173,12 +191,22 @@ async def handle_deleted_message(update: Update, context: ContextTypes.DEFAULT_T
     # 在 `python-telegram-bot` v20+ 中，删除事件是通过 `update.edited_message` 捕获的，
     # 当消息被删除时，它会变成一个内容为空的 `edited_message`。
     # 我们通过检查 `update.edited_message` 是否存在来判断消息是否被删除。
-    if update.edited_message and not update.edited_message.text:
-        message_id = update.edited_message.message_id
+    edited = update.edited_message
+    if (
+        edited
+        and not edited.text
+        and not edited.caption
+        and not edited.document
+        and not edited.photo
+        and not edited.video
+        and not edited.audio
+    ):
+        message_id = edited.message_id
         deleted_file_id = database.delete_file_by_message_id(message_id)
         if deleted_file_id:
             delete_event = build_file_event(action="delete", file_id=deleted_file_id)
             await file_update_queue.put(json.dumps(delete_event))
+
 
 def create_bot_app(settings: dict) -> Application:
     bot_token = (settings.get("BOT_TOKEN") or "").strip()
@@ -193,14 +221,14 @@ def create_bot_app(settings: dict) -> Application:
 
     # 1. 处理对文件消息回复 "get" 的情况 (在任何地方)
     get_handler = MessageHandler(
-        filters.TEXT & (~filters.COMMAND) & filters.REPLY,
-        handle_get_reply
+        filters.TEXT & (~filters.COMMAND) & filters.REPLY, handle_get_reply
     )
     application.add_handler(get_handler)
 
     # 2. 只处理文件和照片消息
     new_file_handler = MessageHandler(
-        (filters.UpdateType.MESSAGE | filters.UpdateType.CHANNEL_POST) & (filters.Document.ALL | filters.PHOTO | filters.VIDEO),
+        (filters.UpdateType.MESSAGE | filters.UpdateType.CHANNEL_POST)
+        & (filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO),
         handle_new_file,
     )
     application.add_handler(new_file_handler, group=0)

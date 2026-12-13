@@ -1,782 +1,746 @@
 <div align="center">
-  <img src="app/static/images/logo_word.png" alt="Gram Drive Logo" width="450"/>
+  <img src="app/static/images/logo_word.png" alt="GramDrive Logo" width="420"/>
+
+  <p><strong>Turn a Telegram channel into a self-hosted private drive and image host</strong></p>
 
   <p>
-    <strong>Transform Telegram into Enterprise-Grade Private Cloud Storage</strong>
-  </p>
-
-  <p>
-    <a href="https://github.com/ispace-top/GramDrive/releases"><img src="https://img.shields.io/github/v/release/ispace-top/GramDrive?color=blue&style=flat-square" alt="Version"></a>
-    <a href="#"><img src="https://img.shields.io/badge/python-3.11+-green.svg?style=flat-square" alt="Python"></a>
+    <a href="https://github.com/ispace-top/GramDrive/releases"><img src="https://img.shields.io/github/v/release/ispace-top/GramDrive?style=flat-square" alt="Release"></a>
+    <img src="https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square" alt="Python">
     <a href="https://hub.docker.com/r/wapedkj/gramdrive"><img src="https://img.shields.io/docker/pulls/wapedkj/gramdrive?style=flat-square" alt="Docker Pulls"></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/ispace-top/GramDrive?style=flat-square" alt="License"></a>
-    <a href="#"><img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey.svg?style=flat-square" alt="Platform"></a>
+    <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey?style=flat-square" alt="Platform">
   </p>
 
-  <p>
-    <a href="README.md">中文</a> • English
-  </p>
+  <p><a href="README.md">中文</a> · English</p>
 </div>
 
 ---
 
-## 🌟 Project Overview
+## Contents
 
-**Gram Drive** is a modern file management system built with **FastAPI**, ingeniously transforming **Telegram channels** into unlimited private cloud storage platforms. Through an elegant web interface, you can easily manage, preview, and share files while enjoying Telegram's unlimited storage space and global CDN acceleration.
-
-### 💡 Why Choose Gram Drive?
-
-- 🎯 **Zero Storage Cost** - Leverage Telegram's unlimited free storage space
-- 🚀 **Global CDN Acceleration** - Telegram's worldwide edge nodes ensure lightning-fast access
-- 🔒 **Enterprise-Level Security** - End-to-end encryption, private channels safeguard your data
-- 💻 **Professional Architecture** - Async high-concurrency, intelligent caching, queue management
-- 🎨 **Modern Design** - Responsive UI, dark mode, fluid interactions
-- 🔧 **One-Click Deployment** - Dockerized, ready out of the box
-
----
-
-## ✨ Core Features
-
-### 📁 Intelligent File Management
-- **Multi-Format Support** - Images, videos, audio, documents, archives - all file types
-- **Automatic Categorization** - Smart type recognition and auto-classification (Image/Video/Audio/Document/Other)
-- **Advanced Search & Filter** - Quickly locate target files, filter by name, type, and date
-- **Batch Operations** - Multi-select for bulk deletion and link copying
-- **Instant Preview** - Online preview for images, videos, audio, PDF, and text files
-- **Large File Chunking** - Automatic handling of oversized files (≥19.5MB) with transparent chunked upload/download
-- **Short Link Sharing** - Generate concise short links (`/d/AbC123`) for easy sharing
-
-### 🖼️ Professional Image Hosting Service
-- **Multi-Size Thumbnails** - Auto-generate three sizes (150x/300x/600x) to save bandwidth
-- **Smart Caching Strategy** - Server-side local caching, prioritizes local files, 80%+ speed boost
-- **Multi-Format Output** - One-click copy in URL, Markdown, or HTML format
-- **Responsive Grid** - Beautiful masonry layout, perfectly adapts to all screens
-- **PicGo Integration** - Support PicGo client direct upload, seamlessly integrate workflows
-
-### ⬇️ Auto Download Engine
-- **Smart Sync** - Automatically detect and download new files from Telegram channel
-- **Organized Storage** - Files organized by type and date (`downloads/image/2026-01-22/photo.jpg`)
-- **Flexible Filtering** - Configure file types, size ranges, download directories
-- **Queue Management** - Concurrent downloads with configurable thread count
-- **Real-Time Progress** - SSE real-time push for download status and progress
-- **Resume Support** - Large file chunked downloads with auto-retry for failed tasks
-- **Extended Timeout** - Optimized network config, supports 2GB+ large video downloads (60-minute timeout)
-
-### 📊 Data Statistics Dashboard
-- **Storage Analysis** - Real-time stats for file count, total storage, type distribution
-- **Upload Trends** - Visualize daily/weekly upload volume curves
-- **Type Distribution** - Pie charts showing file type breakdown at a glance
-- **Performance Metrics** - Monitor Bot status, download queue, system health
-
-### 🎨 Modern Interface
-- **Adaptive Theme** - Auto-detect system theme, manual toggle between light/dark modes
-- **Responsive Design** - Perfect adaptation for desktop, tablet, and mobile with fluid mobile experience
-- **Smooth Animations** - Carefully crafted loading animations and transitions to enhance UX
-- **Compact Layout** - Optimized space utilization, reduced visual clutter, focused content
-
-### 🔐 Security & Performance
-- **Session Management** - Cookie-based secure session mechanism with auto-expiration protection
-- **API Keys** - Support PicGo API Key authentication, dual authentication system
-- **High-Concurrency Connection Pool** - 500 concurrent HTTP connections, handles high load scenarios
-- **Async Architecture** - Full async design based on asyncio, maximizes system resources
-- **Smart Conflict Handling** - Auto-detect and recover Telegram Bot conflicts
-- **Version Management** - Complete version tracking with GitHub Release automation
+- [Overview](#overview)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Quick Start](#quick-start)
+- [First-Time Setup](#first-time-setup)
+- [Configuration](#configuration)
+- [Using GramDrive](#using-gramdrive)
+- [API Reference](#api-reference)
+- [Reverse Proxy & Operations](#reverse-proxy--operations)
+- [Performance & Limits](#performance--limits)
+- [Security Notes](#security-notes)
+- [Troubleshooting](#troubleshooting)
+- [Development & Testing](#development--testing)
+- [What's New in 1.0.0](#whats-new-in-100)
+- [Roadmap](#roadmap)
+- [Contributing, Credits & License](#contributing-credits--license)
 
 ---
 
-## 🏗️ Technical Architecture
+## Overview
 
-### Core Technology Stack
+GramDrive is a small **FastAPI** service that stores files in a **Telegram channel** and exposes them through a web UI: upload, classify, preview, share, and optionally cache them locally.
 
-| Technology | Version | Purpose |
-|------------|---------|---------|
-| **FastAPI** | 0.110+ | Modern async web framework |
-| **Python** | 3.11+ | Primary development language |
-| **python-telegram-bot** | 20.0+ | Telegram Bot API wrapper |
-| **httpx** | Latest | High-performance async HTTP client |
-| **SQLite** | 3.x | Lightweight embedded database |
-| **Uvicorn** | Latest | High-performance ASGI server |
-| **Pillow** | Latest | Image processing engine |
-| **Docker** | Latest | Containerized deployment |
+It fits:
 
-### Key Design Patterns
+- Individuals or small teams who want a **private drive with no object-storage bill**;
+- Markdown writers using Typora / PicGo who want automatic image uploads with direct links;
+- People who already have a Telegram channel and want a browsable, searchable web front-end;
+- Homelabs / NAS / VPS owners who want channel files **automatically mirrored to local disk**.
 
-#### 1️⃣ **Composite File ID System**
-- Telegram's `file_id` becomes invalid across different Bot instances
-- Innovative use of `{message_id}:{file_id}` composite format for storage
-- Message IDs are permanently valid within a channel, ensuring reliable file access and deletion
+> **This is not an end-to-end encrypted drive.** Files live in Telegram's cloud (a private channel hides them from non-members). The web password only protects the UI and API. Do not treat Telegram as a confidential storage provider.
 
-#### 2️⃣ **Smart Chunking Mechanism**
-- Files ≥19.5MB automatically chunked (Telegram's 20MB download limit)
-- Generate `.manifest` manifest file to record chunk information
-- Transparent assembly on download, concurrent cleanup on delete
+### How it works
 
-#### 3️⃣ **Event-Driven Architecture**
-- Publish/Subscribe pattern based on `BroadcastEventBus`
-- File changes broadcast in real-time to all SSE subscribed clients
-- Zero-latency UI updates, ultimate real-time experience
+```
+Browser / PicGo
+      │  HTTP
+      ▼
+┌──────────────────────────────┐
+│ FastAPI (single process)      │
+│ · session & API-key auth      │
+│ · upload / download / thumbs  │
+│ · background auto-download    │
+└───────┬──────────────┬───────┘
+        │              │
+        ▼              ▼
+  SQLite (metadata)   Telegram Bot API
+  data/file_metadata.db   │
+        │                 ▼
+        │           Telegram channel (file blobs)
+        ▼
+  downloads/ (optional local cache)
+```
 
-#### 4️⃣ **Layered Configuration System**
-- Priority: Database config > Environment variables > Default values
-- Runtime dynamic config modification without service restart
-- Encrypted storage for sensitive information, secure and reliable
-
-#### 5️⃣ **Local Cache Optimization**
-- Thumbnails prioritize locally downloaded files for generation
-- Avoid repeated Telegram API requests, save bandwidth
-- 80%+ response speed improvement, significantly enhanced UX
+- File blobs always live in the channel; the database stores metadata, settings, sessions and share IDs.
+- Files **≥ 19.5 MB** are split into chunks plus a `.manifest` file and reassembled transparently on download.
+- With auto-download enabled, files are mirrored to `DOWNLOADS/type/date/filename` and served from disk on later requests.
 
 ---
 
-## 🚀 Quick Start
+## Features
+
+| Area | Capability | Notes |
+|------|------------|-------|
+| Files | Any file type | Images, video, audio, documents, archives… |
+| | Auto classification | image / video / audio / document / other |
+| | Search & sort | Filename search; sort by name, size, upload date |
+| | Batch actions | Multi-select delete, copy links |
+| | Inline preview | Images, video, audio, PDF, text (browser-dependent) |
+| | Large-file chunking | ≥19.5 MB split to bypass the 20 MB Bot API download limit |
+| | Short links | `/d/AbC123` and `/share/AbC123` |
+| Image host | Thumbnails | 150 / 300 / 600 px, local-first, disk-cached |
+| | Copy formats | URL, Markdown, HTML |
+| | PicGo | Upload with `x-api-key` |
+| Auto-download | Channel sync | Polls metadata and downloads new files |
+| | Filters | Type, size range, concurrency, retries |
+| | Layout | `downloads/image/2026-01-30/photo.jpg` |
+| | Retry | Exponential backoff, 5 attempts by default |
+| | Live progress | SSE, one queue per client |
+| Stats | Dashboard | Count, size, type split, recent uploads, top downloads, tags |
+| Security | Sessions | HttpOnly / SameSite=Lax cookie, `Secure` on HTTPS |
+| | Password hashing | PBKDF2-SHA256, 260k iterations, legacy plaintext auto-upgrade |
+| | Login throttling | 10 failures per IP per 5 minutes |
+| | API key | Constant-time comparison |
+| Engineering | Async I/O | FastAPI + httpx + python-telegram-bot |
+| | SQLite WAL | Concurrent reads, serialized writes |
+| | Containers | Non-root, healthcheck, amd64/arm64 |
+
+---
+
+## Architecture
+
+### Stack
+
+| Component | Version | Role |
+|-----------|---------|------|
+| Python | 3.11+ | Runtime |
+| FastAPI | 0.110+ | Web framework |
+| Uvicorn | 0.29+ | ASGI server |
+| python-telegram-bot | 20.x / 21.x | Telegram Bot API |
+| httpx | 0.26+ | Async HTTP (proxy / downloads) |
+| SQLite | 3.x | Metadata, settings, sessions |
+| Jinja2 | 3.1+ | Server-rendered pages |
+| Pillow | 10+ | Thumbnails |
+| sse-starlette | 1.5+ | Server-Sent Events |
+
+### Design notes
+
+**Composite file IDs.** Telegram `file_id`s can become invalid, while channel `message_id`s are permanent. Rows store `file_id` as `{message_id}:{telegram_file_id}` so files can be re-located or deleted later.
+
+**Chunking and manifests.** At 19.5 MiB the uploader sends `name.partN` documents as replies to the first message, then a `name.manifest`:
+
+```
+tgstate-blob
+original-name.ext
+{msg_id}:{file_id}
+{msg_id}:{file_id}
+...
+```
+
+Downloads read the manifest and stream chunks in order; deletes remove the manifest and every chunk (10 concurrent deletes).
+
+**Local-first serving.** Both `/d/{id}` and thumbnails check `local_path` first and serve from disk (with Range support); Telegram is only contacted on a miss.
+
+**Event bus.** `app/events.py` broadcasts file changes (`/api/file-updates`) and download progress (`/api/downloads/progress-stream`) to per-subscriber queues, so slow clients cannot steal or block messages.
+
+**Download acceleration.** For single files that support `Range`, the proxy issues parallel range requests, yields them in order, and applies backpressure through bounded queues (`threads × queue × 64 KB`). If Range is unsupported it falls back to a single stream. Chunked files are streamed sequentially.
+
+### Layout
+
+```
+GramDrive/
+├── app/
+│   ├── main.py                 # app entry, unified auth middleware
+│   ├── database.py             # SQLite layer (WAL, migrations, stats)
+│   ├── bot_handler.py          # Telegram update handlers
+│   ├── events.py               # broadcast event bus
+│   ├── pages.py                # page routes
+│   ├── version.py              # single source of version truth
+│   ├── api/                    # auth, upload, files, downloads, thumbnails,
+│   │                           # tags, stats, settings, SSE, common
+│   ├── core/                   # config, security, utils, http client, logging
+│   ├── services/               # telegram, auto-download, accelerator, thumbnails
+│   ├── static/                 # css / js / images
+│   └── templates/              # Jinja2 pages
+├── tests/                      # pytest suite
+├── scripts/locustfile.py       # load test
+├── Dockerfile
+├── docker-compose.yml
+├── requirements.txt
+├── requirements-dev.txt
+└── pyproject.toml
+```
+
+---
+
+## Quick Start
 
 ### Prerequisites
 
-- ✅ **Docker & Docker Compose** (Recommended) or **Python 3.11+**
-- ✅ **Telegram Bot Token** - [Create via @BotFather](https://t.me/BotFather)
-- ✅ **Telegram Private Channel** - Create a private channel for file storage
+- Docker 20.10+ (recommended) or Python 3.11+;
+- A Bot Token from [@BotFather](https://t.me/BotFather);
+- A Telegram channel where the bot is an **administrator** (send, delete, upload).
 
-### 🐳 Docker Deployment (Recommended)
-
-#### Method 1: Use Pre-Built Image (Fastest)
-
-1. **Create Project Directory**
-   ```bash
-   mkdir -p GramDrive/{data,downloads}
-   cd GramDrive
-   ```
-
-2. **Create `docker-compose.yml`**
-   ```yaml
-   version: '3.8'
-   services:
-     gramdrive:
-       image: wapedkj/gramdrive:latest
-       container_name: gramdrive
-       restart: unless-stopped
-       ports:
-         - "8000:8000"
-       volumes:
-         - ./data:/app/data
-         - ./downloads:/app/downloads
-       environment:
-         - PYTHONUNBUFFERED=1
-         - BOT_TOKEN=${BOT_TOKEN:-}
-         - CHANNEL_NAME=${CHANNEL_NAME:-}
-         - PASS_WORD=${PASS_WORD:-}
-         - PICGO_API_KEY=${PICGO_API_KEY:-}
-         - BASE_URL=${BASE_URL:-http://localhost:8000}
-       env_file:
-         - .env
-       healthcheck:
-         test: ["CMD-SHELL", "curl -f http://localhost:8000/ || exit 1"]
-         interval: 30s
-         timeout: 10s
-         retries: 3
-         start_period: 40s
-   ```
-
-3. **Create `.env` Configuration File** (Optional, can also configure via web UI)
-   ```bash
-   cat > .env << 'EOF'
-   BOT_TOKEN=your_bot_token_here
-   CHANNEL_NAME=@your_channel_name
-   PASS_WORD=your_admin_password
-   PICGO_API_KEY=optional_api_key_for_picgo
-   BASE_URL=http://localhost:8000
-   EOF
-   ```
-
-4. **Start Service**
-   ```bash
-   docker-compose pull
-   docker-compose up -d
-   ```
-
-5. **Access Web Interface**
-   ```
-   🌐 http://localhost:8000
-   ```
-
-6. **Initial Configuration**
-   - Open browser and visit http://localhost:8000
-   - Set admin password (first-time access auto-redirects)
-   - Navigate to "System Settings" page to configure Bot Token and channel name
-   - Click "Verify and Apply" to start service
-
-#### Method 2: Build from Source
+### Option 1: Docker Compose
 
 ```bash
-# Clone repository
 git clone https://github.com/ispace-top/GramDrive.git
 cd GramDrive
 
-# Create data directories
-mkdir -p data downloads
+cp .env.example .env
+# edit .env: at least BOT_TOKEN and CHANNEL_NAME
 
-# Build and start
-docker-compose up -d --build
-
-# View logs
-docker-compose logs -f
+docker compose up -d --build
+docker compose logs -f
 ```
 
-### 💻 Manual Installation
+The compose file uses **named volumes** so the non-root user (UID 10001) can write without extra steps:
 
-**For developers or custom deployment scenarios**
+```
+gramdrive-data       -> /app/data (SQLite, thumbnail cache)
+gramdrive-downloads  -> /app/downloads (auto-downloaded files)
+```
 
-1. **Environment Setup**
-   ```bash
-   # Check Python version (requires 3.11+)
-   python --version
+Open `http://<host>:8000`.
 
-   # Clone repository
-   git clone https://github.com/ispace-top/GramDrive.git
-   cd GramDrive
+> To use host directories instead, make them writable by UID 10001 first:
+>
+> ```bash
+> mkdir -p ./data ./downloads
+> sudo chown -R 10001:10001 ./data ./downloads
+> ```
+>
+> Then replace the volumes with `./data:/app/data` and `./downloads:/app/downloads`.
 
-   # Create virtual environment
-   python -m venv venv
-   source venv/bin/activate  # Linux/macOS
-   # venv\Scripts\activate   # Windows
-   ```
+### Option 2: Run from source
 
-2. **Install Dependencies**
-   ```bash
-   pip install -r requirements.txt
-   ```
+```bash
+git clone https://github.com/ispace-top/GramDrive.git
+cd GramDrive
 
-3. **Configure Environment**
-   ```bash
-   # Copy example config
-   cp .env.example .env
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
-   # Edit .env file with your configuration
-   nano .env  # or use another editor
-   ```
+pip install -r requirements.txt
 
-4. **Initialize Data Directories**
-   ```bash
-   mkdir -p data downloads
-   ```
+cp .env.example .env             # optional; .env is loaded automatically
+mkdir -p data downloads
 
-5. **Start Service**
-   ```bash
-   # Development mode (with hot reload)
-   uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
 
-   # Production mode
-   uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
-   ```
+For development:
 
-6. **Access Application**
-   ```
-   🌐 http://localhost:8000
-   ```
+```bash
+uvicorn app.main:app --reload
+```
 
----
+> **Do not use `--workers N` with N > 1.** Bot polling, SSE buses, the download queue and caches are process-local. Multiple workers mean duplicate bots, lost events and duplicated downloads. Scale with separate containers/bots or an external queue (not built in yet).
 
-## ⚙️ Configuration Guide
-
-### Environment Variables
+### Environment variables
 
 | Variable | Required | Default | Description |
 |----------|:--------:|---------|-------------|
-| `BOT_TOKEN` | ✅ | - | Telegram Bot Token (from @BotFather) |
-| `CHANNEL_NAME` | ✅ | - | Telegram channel identifier (@channelname or -1001234567890) |
-| `PASS_WORD` | ❌ | - | Admin password (leave empty for no password protection) |
-| `PICGO_API_KEY` | ❌ | - | PicGo upload API key (for third-party tool integration) |
-| `BASE_URL` | ❌ | `http://localhost:8000` | Base URL for generated share links |
+| `BOT_TOKEN` | yes | - | Bot token |
+| `CHANNEL_NAME` | yes | - | `@channel` or `-100...` |
+| `PASS_WORD` | recommended | - | Admin password; empty keeps the app uninitialized and only `/welcome` is reachable |
+| `PICGO_API_KEY` | no | - | Key for programmatic uploads |
+| `BASE_URL` | no | `http://127.0.0.1:8000` | Public base URL for share links |
+| `DATA_DIR` | no | `/app/data` (Docker) / `./data` | SQLite + thumbnail cache |
+| `DOWNLOAD_DIR` | no | `/app/downloads` (Docker) / `./downloads` | Auto-download directory |
+| `LOG_LEVEL` | no | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
+| `LOG_FILE` | no | - | Also write logs to a file |
 
-### Auto Download Configuration
+> Precedence: **database (saved in UI) > environment > defaults**. Once you save settings in the UI, same-named environment variables are overridden until you reset the configuration.
 
-Configure the following parameters in the "Download Management" page of the web UI:
+---
 
-| Configuration | Default | Description |
-|--------------|---------|-------------|
-| `AUTO_DOWNLOAD_ENABLED` | `True` | Enable automatic downloads |
-| `DOWNLOAD_DIR` | `/app/downloads` | Directory for downloaded files |
-| `DOWNLOAD_FILE_TYPES` | `image,video` | File types to download (comma-separated) |
-| `DOWNLOAD_MAX_SIZE` | `52428800` (50MB) | Maximum download file size (bytes) |
-| `DOWNLOAD_MIN_SIZE` | `0` | Minimum download file size (bytes) |
-| `DOWNLOAD_THREADS` | `3` | Concurrent download thread count |
-| `DOWNLOAD_POLLING_INTERVAL` | `60` | Polling check interval (seconds) |
+## First-Time Setup
 
-**Directory Structure Example:**
+1. Open `http://<host>:8000`; without a password you are redirected to `/welcome`.
+2. Set an admin password (minimum 4 characters).
+3. Go to **Settings** and fill in:
+   - **Bot Token**;
+   - **Channel Name** (`@public_channel` or `-1001234567890`);
+   - optional **Base URL** (e.g. `https://drive.example.com`);
+   - optional **PicGo API Key** and download concurrency.
+4. Click **Test Bot Token**.
+5. Click **Save & Apply** — the bot and auto-download service start immediately.
+6. Upload a file from **Files**, or send one in the channel (the bot records it).
+
+> The bot must be a channel administrator; otherwise you will see `Chat not found` or `not enough rights`.
+
+---
+
+## Configuration
+
+### Auto-download (Downloads page)
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| Enabled | on | Stops scanning when off |
+| Download dir | `/app/downloads` | Use `./downloads` for local runs |
+| File types | `image,video` | `image,video,audio,document,other,all` |
+| Max size | 10 GiB | `0` = unlimited; affects auto-download only |
+| Min size | 0 | Bytes |
+| Concurrency | 3 | Simultaneous files, 1-16 |
+| Max retries | 5 | Backoff: 30s, 60s, 120s… |
+| Poll interval | 60s | Background scan interval |
 
 ```
 downloads/
-├── image/
-│   ├── 2026-01-30/
-│   │   ├── photo_001.jpg
-│   │   ├── photo_002.png
-│   │   └── screenshot.webp
-│   └── 2026-01-29/
-│       └── vacation_photo.jpg
-├── video/
-│   ├── 2026-01-30/
-│   │   └── meeting_recording.mp4
-│   └── 2026-01-28/
-│       └── tutorial_video.mkv
-├── audio/
-│   └── 2026-01-30/
-│       └── podcast_episode.mp3
-└── document/
-    ├── 2026-01-30/
-    │   └── contract_signed.pdf
-    └── 2026-01-25/
-        └── presentation.pptx
+├── image/2026-01-30/photo_001.jpg
+├── video/2026-01-30/demo.mp4
+├── audio/2026-01-30/podcast.mp3
+└── document/2026-01-29/contract.pdf
 ```
+
+### Data locations
+
+| Path | Contents |
+|------|----------|
+| `/app/data/file_metadata.db` | Metadata, settings, sessions, tags |
+| `/app/data/thumbnails/` | Thumbnail cache |
+| `/app/downloads/` | Auto-downloaded files |
+
+Back up `/app/data` and `/app/downloads`; the blobs themselves stay in Telegram.
 
 ---
 
-## 📚 User Guide
+## Using GramDrive
 
-### 🌐 Web Interface Operations
+### Files (`/`)
 
-#### 1. File Management
-- **Upload Files** - Click "Upload" button in top-right corner, supports drag-and-drop
-- **View Files** - Click file card to preview (supports images, videos, audio, PDF, text)
-- **Search Files** - Use search box to quickly locate files
-- **Filter by Category** - Click type tags to filter (All/Image/Video/Audio/Document/Other)
-- **Batch Operations** - Select multiple files for bulk deletion or link copying
-- **Copy Links** - Click "Copy Link" button, choose format (URL/Markdown/HTML)
+Upload via button or drag & drop; preview by clicking a row/card; search by filename; filter by type; toggle local/cloud; multi-select for batch copy/delete.
 
-#### 2. Image Hosting Mode
-- **View Images** - Auto-generate thumbnails, grid display all images
-- **Copy Links** - Click "Copy" button on image card
-- **Select Size** - Choose original or different thumbnail sizes when copying
-- **Quick Share** - Use short links `/d/AbC123` for convenient sharing
+### Image host (`/image_hosting`)
 
-#### 3. Download Management
-- **Configure Rules** - Click "Settings" button to configure auto-download filters
-- **View Progress** - Real-time view of downloading files and progress
-- **Browse Files** - View locally downloaded files organized by date and type
+Shows images only, loads `size=medium` thumbnails, copies URL/Markdown/HTML.
 
-#### 4. Data Statistics
-- **Storage Overview** - View total file count and storage usage
-- **Type Distribution** - Pie chart showing file type breakdown
-- **Upload Trends** - Line chart displaying upload volume changes
+### Downloads (`/downloads`)
 
-#### 5. System Settings
-- **Bot Configuration** - Configure and verify Telegram Bot Token
-- **Channel Configuration** - Set Telegram storage channel
-- **Password Management** - Change admin password
-- **API Keys** - Configure PicGo API Key
-- **Base URL** - Set domain for share links
+Live SSE progress, retry/failed tasks, delete local copies (Telegram copies remain), and “clear download markers” to re-queue failures.
 
-### 🔌 API Endpoints
+### Stats (`/stats`)
 
-#### File Operations API
+Totals, type split, 7-day uploads, top 10 downloads, local cache size and tag count.
 
-**Get File List**
+### Sharing
+
+| Form | URL | Login required |
+|------|-----|:---:|
+| Short link | `/d/{short_id}` | no |
+| With filename | `/d/{short_id}/{filename}` | no |
+| Share page | `/share/{short_id}` | no |
+
+The share page exposes direct URL, Markdown and HTML. **Anyone with the link can download** — treat shared links as public.
+
+### PicGo / Typora
+
+PicGo → Custom Web Upload:
+
+| Field | Value |
+|-------|-------|
+| API URL | `https://your-domain/api/upload` |
+| POST field | `file` |
+| JSON path | `url` |
+| Header | `x-api-key: <PICGO_API_KEY>` |
+
+The response also contains `path`, `markdown` and `html`.
+
+> With a web password set, PicGo must send the key in the `x-api-key` header; a form field alone will not bypass session auth.
+
+---
+
+## API Reference
+
+### Auth rules
+
+| Situation | Behavior |
+|-----------|----------|
+| No password | Treated as not initialized: everything except the welcome/config endpoints redirects to `/welcome` |
+| Password set | All pages and APIs require the `tgstate_session` cookie except public paths |
+| Public paths | `/login`, `/pwd`, `/welcome`, `/static/*`, `/d/*`, `/share/*`, `/api/auth/*` |
+| Upload | Also accepts `x-api-key` or `Authorization: Bearer` |
+| Authenticated on `/login` | Redirects to `/` |
+
 ```bash
-curl -X GET "http://localhost:8000/api/files" \
-  -H "Cookie: tgstate_session=your_session_id"
+curl -c cookies.txt -X POST http://127.0.0.1:8000/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"password":"your_password"}'
+
+curl -b cookies.txt http://127.0.0.1:8000/api/files
 ```
 
-**Upload File (Web Auth)**
-```bash
-curl -X POST "http://localhost:8000/api/upload" \
-  -F "file=@/path/to/your/file.jpg" \
-  -H "Cookie: tgstate_session=your_session_id"
-```
+Error shape:
 
-**Upload File (API Key Auth)**
-```bash
-curl -X POST "http://localhost:8000/api/upload" \
-  -F "file=@photo.jpg" \
-  -H "x-api-key: your_picgo_api_key"
-```
-
-**Download File**
-```bash
-# Download via short_id
-curl "http://localhost:8000/d/AbC123" -o downloaded_file.jpg
-
-# With Range request (supports resume)
-curl -H "Range: bytes=0-1048575" "http://localhost:8000/d/AbC123" -o part1.jpg
-```
-
-**Get Thumbnail**
-```bash
-# Available sizes: small (150x150), medium (300x300), large (600x600)
-curl "http://localhost:8000/api/thumbnail/AbC123?size=medium" -o thumbnail.jpg
-```
-
-**Delete File**
-```bash
-curl -X DELETE "http://localhost:8000/api/files/file_id" \
-  -H "Cookie: tgstate_session=your_session_id"
-```
-
-**Clear Thumbnail Cache**
-```bash
-# Clear single file's thumbnail
-curl -X POST "http://localhost:8000/api/thumbnail/clear/file_id"
-
-# Clear all thumbnail cache
-curl -X POST "http://localhost:8000/api/thumbnail/clear-all"
-```
-
-#### Real-Time Update API
-
-**Subscribe to File Updates (SSE)**
-```bash
-curl -N "http://localhost:8000/api/file-updates" \
-  -H "Cookie: tgstate_session=your_session_id"
-```
-
-Response format:
 ```json
 {
-  "action": "add",
-  "file_id": "12345:ABCDEF...",
-  "short_id": "AbC123",
-  "filename": "photo.jpg",
-  "filesize": 1048576,
-  "mime_type": "image/jpeg",
-  "upload_date": "2026-01-30 12:34:56"
+  "detail": {
+    "status": "error",
+    "code": "login_required",
+    "message": "需要网页登录",
+    "details": null
+  }
 }
 ```
 
-### 🖼️ PicGo Integration
+### Files
 
-**Typora + PicGo Configuration Example**
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/files` | List files |
+| DELETE | `/api/files/{file_id}` | Delete file (chunks + DB row) |
+| POST | `/api/batch_delete` | Body `{"file_ids":[...]}` |
+| GET/HEAD | `/d/{identifier}` | Download by short_id or file_id |
+| GET/HEAD | `/d/{identifier}/{filename}` | Download with filename |
+| GET | `/share/{short_id}` | Share page |
 
-1. **Install PicGo**
-   - Download and install [PicGo](https://github.com/Molunerfinn/PicGo/releases)
+`GET /api/files` query: `category` (`image|video|audio|document|other`, Chinese accepted), `sort_by` (`filename|filesize|upload_date`), `sort_order` (`asc|desc`), `local_only` (bool), `search` (string, `%`/`_` escaped).
 
-2. **Configure Custom Image Bed**
+Each item: `filename`, `file_id`, `filesize`, `upload_date`, `short_id`, `mime_type`, `local_path`, `retry_count`, `last_retry_time`, `download_status` (`pending|downloading|retrying|failed|completed`).
 
-   Open PicGo, navigate to "Image Bed Settings" → "Custom Web Image Bed", fill in:
+Download behavior: `HEAD` is answered from the database; single-file `Range` returns `206` after verifying Telegram supports it; chunked files are served in full sequentially (no byte seeking).
 
-   - **API URL:** `http://your-server:8000/api/upload`
-   - **POST Parameter Name:** `file`
-   - **JSON Path:** Leave empty
-   - **Custom Headers:**
-     ```json
-     {
-       "x-api-key": "your_picgo_api_key"
-     }
-     ```
-   - **Custom Body:** Leave empty
-
-3. **Typora Configuration**
-
-   Open Typora, go to "Preferences" → "Image":
-   - **When Insert Image:** Select "Upload Image"
-   - **Upload Service:** Select "PicGo (app)"
-   - **PicGo Path:** Select PicGo executable file path
-
-4. **Test Upload**
-   - Paste or drag image into Typora
-   - Image auto-uploads to Gram Drive
-   - Automatically replaced with share link
-
----
-
-## 🐛 Troubleshooting
-
-### ❌ Bot Conflict Error
-
-**Error Message:**
-```
-Conflict: terminated by other getUpdates request
-```
-
-**Analysis:**
-- Same Bot Token used by multiple instances simultaneously
-- Old Bot instance not properly shut down
-- Running in both development and production environments
-
-**Solutions:**
+### Upload
 
 ```bash
-# Method 1: Full Docker container restart
-docker-compose down
-sleep 10
-docker-compose up -d
-
-# Method 2: Manual application restart
-pkill -f "uvicorn app.main"
-sleep 5
-uvicorn app.main:app --reload
-
-# Method 3: Reapply config in web UI
-# Go to "System Settings" → Click "Verify and Apply" button
+curl -b cookies.txt -F "file=@photo.jpg" http://127.0.0.1:8000/api/upload
+curl -H "x-api-key: $PICGO_API_KEY" -F "file=@photo.jpg" http://127.0.0.1:8000/api/upload
 ```
 
-### ❌ Download Service Not Working
+Response:
 
-**Symptoms:** Auto-download feature unresponsive, files not downloading locally
+```json
+{
+  "file_id": "AbC123",
+  "short_id": "AbC123",
+  "download_path": "/d/AbC123",
+  "path": "/d/AbC123",
+  "url": "https://your-domain/d/AbC123",
+  "filename": "photo.jpg",
+  "size": 123456,
+  "markdown": "![photo.jpg](https://your-domain/d/AbC123)",
+  "html": "<img src=\"https://your-domain/d/AbC123\" alt=\"photo.jpg\">"
+}
+```
 
-**Checklist:**
-- ✅ `Auto Download` toggle enabled in settings page
-- ✅ `BOT_TOKEN` and `CHANNEL_NAME` correctly configured
-- ✅ Bot status shows "Ready" (green indicator)
-- ✅ Download directory has write permissions (Docker: `/app/downloads`)
-- ✅ File type and size match filter rules
+### Thumbnails
 
-**Diagnostic Methods:**
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/thumbnail/{id}?size=small\|medium\|large` | JPEG thumbnail |
+| DELETE | `/api/thumbnail/{id}` | Clear one file's cache |
+| POST | `/api/thumbnail/clear-all` | Clear all |
+
+Non-images return `415`. Thumbnails prefer local files, then Telegram, and are cached in `DATA_DIR/thumbnails`.
+
+### Auto-download
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET/POST | `/api/downloads/config` | Read / save config |
+| GET | `/api/downloads/stats` | Cache stats |
+| GET | `/api/downloads/local-files` | Local files with existence flags |
+| DELETE | `/api/downloads/local-file` | Body `{"file_id":"..."}` |
+| POST | `/api/downloads/clear-errors` | Re-queue failures |
+| GET | `/api/downloads/progress-stream` | Progress SSE |
 
 ```bash
-# View full logs
-docker logs gramdrive --tail 100
-
-# Filter download-related logs
-docker logs gramdrive 2>&1 | grep -i "download"
-
-# Filter Bot-related logs
-docker logs gramdrive 2>&1 | grep -i "bot"
-
-# View logs in real-time
-docker logs -f gramdrive
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/downloads/config \
+  -H "Content-Type: application/json" \
+  -d '{"enabled":true,"download_dir":"/app/downloads","file_types":"image,video",
+       "max_size":10737418240,"min_size":0,"max_retries":5}'
 ```
 
-**Common Issues:**
-1. **File type mismatch** - Check if `DOWNLOAD_FILE_TYPES` includes target type
-2. **File too large** - Check if `DOWNLOAD_MAX_SIZE` is sufficiently large
-3. **Permission issues** - Ensure `downloads/` directory has write permissions
+Progress event:
 
-### ❌ Thumbnails Won't Load
-
-**Error Message:**
-```
-400 Bad Request: Thumbnail generation failed
+```json
+{"task_id":"uuid","file_id":"123:ABC","filename":"movie.mp4",
+ "status":"downloading","downloaded":10485760,"total_size":104857600,
+ "progress":0.1,"speed":2.35}
 ```
 
-**Solutions:**
+`status`: `starting|downloading|completed|error`.
+
+### File-change SSE
 
 ```bash
-# 1. Check thumbnail service logs
-docker logs gramdrive 2>&1 | grep -i "thumbnail"
-
-# 2. Clear all thumbnail cache
-curl -X POST "http://localhost:8000/api/thumbnail/clear-all" \
-  -H "Cookie: tgstate_session=your_session_id"
-
-# 3. Restart service
-docker-compose restart gramdrive
+curl -N -b cookies.txt http://127.0.0.1:8000/api/file-updates
 ```
 
-**Notes:**
-- Thumbnail service auto-detects missing `mime_type` and assumes image
-- Only image files (JPEG, PNG, WebP, GIF) support thumbnails
-- Corrupted image files will cause thumbnail generation to fail
-
-### ❌ Connection Pool Exhausted
-
-**Error Message:**
-```
-All connections in the connection pool are occupied
+```json
+{"action":"add","file_id":"123:ABC","short_id":"AbC123","filename":"photo.jpg",
+ "filesize":1048576,"upload_date":"2026-01-30 12:34:56",
+ "download_status":{"status":"pending","label":"待下载"}}
 ```
 
-**Cause:** Too many concurrent requests, connection pool resources exhausted
+`action`: `add|update|delete`.
 
-**Solution:**
+### Tags
 
-Current version optimized:
-- ✅ Connection pool increased to **500 max connections**
-- ✅ Thumbnail server-side caching, avoid duplicate downloads
-- ✅ Local file priority strategy, reduce network requests
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/tags/add` | `{"file_id":"...","tag":"work"}` |
+| POST | `/api/tags/batch-add` | `{"file_id":"...","tags":["a","b"]}` |
+| DELETE | `/api/tags/remove` | Same body (single) |
+| GET | `/api/tags/file/{file_id}` | Tags of a file |
+| GET | `/api/tags/all` | All tags with counts |
+| GET | `/api/tags/search/{tag}` | Files by tag |
 
-Update to latest version:
-```bash
-docker-compose pull
-docker-compose up -d
-```
+Tags are lower-cased; letters, digits, `_`, `-`, Chinese and spaces; 1-32 chars.
 
-### ❌ Large File Download Timeout
+### Stats
 
-**Error Message:**
-```
-Read timeout occurred
-```
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/stats/dashboard` | Dashboard payload |
+| GET | `/api/stats/local-files` | Local file list |
 
-**Solution:**
+### Settings & verification
 
-Current version optimized:
-- ✅ HTTP read timeout increased to **60 minutes**
-- ✅ Supports **2GB+** large file downloads
-- ✅ Minimum support for **0.57 MB/s** download speed
-
-If still timing out, manually adjust configuration:
-
-Edit `app/core/http_client.py`, modify `read_timeout` value:
-```python
-timeout = httpx.Timeout(
-    connect=30.0,
-    read=7200.0,  # Increase to 120 minutes
-    write=300.0,
-    pool=10.0
-)
-```
-
-### ❌ Channel Permission Error
-
-**Error Message:**
-```
-Chat not found / Bot is not a member of the channel
-```
-
-**Resolution Steps:**
-1. Confirm channel exists and is accessible
-2. Add Bot as channel administrator
-3. Grant Bot the following permissions:
-   - ✅ Send messages
-   - ✅ Delete messages
-   - ✅ Upload files
-4. Click "Verify Channel" button in web UI to test connection
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/api/app-config` | Status (secrets never returned) |
+| POST | `/api/app-config/save` | Save without restarting the bot |
+| POST | `/api/app-config/apply` | Save and apply (restart bot / downloader) |
+| POST | `/api/set-password` | `{"password":"..."}` |
+| POST | `/api/reset-config` | Reset everything |
+| POST | `/api/verify/bot` | Validate a bot token |
+| POST | `/api/verify/channel` | Send and delete a test message |
 
 ---
 
-## 📋 System Requirements
+## Reverse Proxy & Operations
 
-### Minimum Configuration
+### Nginx
 
-| Component | Requirement | Notes |
-|-----------|-------------|-------|
-| **Operating System** | Linux / Windows / macOS | Linux recommended |
-| **Python** | 3.11+ | Required for manual installation |
-| **Docker** | 20.10+ | Required for containerized deployment |
-| **Memory** | 512 MB | For lightweight usage |
-| **Disk** | 1 GB + storage space | Depends on local cache and downloaded files |
-| **Network** | Stable internet connection | Access Telegram API |
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name drive.example.com;
 
-### Recommended Configuration
+    client_max_body_size 0;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
 
-| Component | Recommendation | Notes |
-|-----------|---------------|-------|
-| **CPU** | 2+ cores | Handle concurrent requests and thumbnail generation |
-| **Memory** | 2 GB+ | Better caching performance |
-| **Disk** | SSD | Improve file read/write speed |
-| **Bandwidth** | 10 Mbps+ | Smooth large file upload/download |
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
 
----
-
-## 🎉 Acknowledgments
-
-This project is based on **[buyi06/tgstate-python](https://github.com/buyi06/tgstate-python)** with deep secondary development, featuring comprehensive enhancements and architectural optimizations.
-
-Special thanks to the following open-source projects and technology stack:
-
-| Project | Purpose |
-|---------|---------|
-| **[FastAPI](https://fastapi.tiangolo.com/)** | Modern, fast, easy-to-use web framework |
-| **[python-telegram-bot](https://github.com/python-telegram-bot/python-telegram-bot)** | Powerful Telegram Bot API wrapper library |
-| **[Pillow](https://python-pillow.org/)** | Professional Python image processing library |
-| **[httpx](https://www.python-httpx.org/)** | Elegant async HTTP client |
-| **[SQLite](https://www.sqlite.org/)** | Lightweight embedded relational database |
-| **[Uvicorn](https://www.uvicorn.org/)** | Blazingly fast ASGI server |
-| **[Docker](https://www.docker.com/)** | Simplified containerized deployment |
-| **[Telegram](https://telegram.org/)** | Provides unlimited free storage and global CDN |
-
----
-
-## 📄 Open Source License
-
-This project is open-sourced under the [MIT License](LICENSE). You are free to use, modify, and distribute.
-
-```
-MIT License
-
-Copyright (c) 2026 ispace
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+    location ~ ^/api/(file-updates|downloads/progress-stream)$ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        add_header X-Accel-Buffering no;
+    }
+}
 ```
 
----
+With HTTPS, login cookies become `Secure`; `X-Forwarded-Proto: https` is honored.
 
-## 🤝 Contribution Guidelines
-
-All forms of contribution are welcome! Whether reporting bugs, suggesting new features, improving documentation, or submitting code, we greatly appreciate it.
-
-### How to Contribute
-
-1. **Fork this repository** to your GitHub account
-2. **Create feature branch** (`git checkout -b feature/amazing-feature`)
-3. **Commit changes** (`git commit -m 'feat: add amazing feature'`)
-4. **Push to branch** (`git push origin feature/amazing-feature`)
-5. **Create Pull Request** and describe your changes
-
-### Commit Conventions
-
-Please follow [Conventional Commits](https://www.conventionalcommits.org/) specification:
-
-- `feat:` New feature
-- `fix:` Bug fix
-- `docs:` Documentation update
-- `style:` Code formatting (no functional impact)
-- `refactor:` Code refactoring
-- `perf:` Performance optimization
-- `test:` Testing related
-- `chore:` Build/toolchain related
-
-### Code Quality
+### Operations
 
 ```bash
-# Code check
-ruff check app/
+docker compose logs -f --tail=200
+docker compose restart
+docker compose pull && docker compose up -d
+docker compose exec gramdrive sh
+```
 
-# Auto-fix
-ruff check --fix app/
+`BASE_URL` must match the real scheme/domain; otherwise share links and Markdown image URLs point to the wrong host.
 
-# Code formatting
-ruff format app/
+### Forgot password / reset
+
+If you can still log in, change it in Settings (this invalidates other sessions). Otherwise run the reset helper with the same `DATA_DIR`:
+
+```bash
+DATA_DIR=./data python reset_config.py
+```
+
+It clears configuration and all sessions but **keeps file metadata**.
+
+> Deleting `DATA_DIR/file_metadata.db` outright also removes file metadata — back it up first.
+
+---
+
+## Performance & Limits
+
+- **Single process**: SSE buses, download queue, bot polling and caches are in-process. `--workers > 1` breaks behavior.
+- **20 MB Bot API download limit**: handled by chunking, but chunked files are sequential and do not support HTTP Range (video seeking is limited).
+- **Uploads**: Bot API supports up to 50 MB per document; this project splits at 19.5 MB, so practical limits depend on disk and Telegram rate limits.
+- **SQLite**: great for a single instance and up to ~100k files; writes are serialized, reads use WAL snapshots.
+- **Telegram rate limits**: mass deletes/uploads can hit `Too Many Requests`; chunk deletion is capped at 10 concurrent calls.
+- **No resume for auto-download**: failures restart from byte 0 with backoff; a `__downloading_` marker older than 10 minutes is treated as stale and re-queued.
+- **Thumbnails**: images only; sources over 50 MB are skipped; the first request may download the original from Telegram.
+
+---
+
+## Security Notes
+
+- Passwords are stored as PBKDF2-SHA256 hashes; legacy plaintext is upgraded on successful login.
+- Session cookies are `HttpOnly`, `SameSite=Lax` and `Secure` on HTTPS; they expire after 24 hours and are cleaned periodically (every 6 hours).
+- Login failures are throttled per IP (10 / 5 minutes).
+- Filenames are sanitized and local paths are checked for traversal on download/delete.
+- All dynamic filenames are HTML-escaped in the frontend to prevent stored XSS.
+- Still be aware:
+  - **The bot token is stored in plaintext** in SQLite — protect `DATA_DIR` and backups.
+  - **Share links are public**; anyone with `/d/{short_id}` can download without logging in.
+  - **Telegram cloud storage is not end-to-end encrypted**; a private channel only hides content from non-members.
+  - There is no multi-user or role model; this is a personal / trusted-team tool.
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---------|--------------|-----|
+| `Conflict: terminated by other getUpdates request` | Same bot polled by two instances | Stop duplicates, wait ~10s, restart |
+| Bot not “ready” | Bad token/channel, bot not admin | Use Test Bot Token / Verify Channel |
+| Upload works but file not listed | Channel unauthorized / DB failure | Check `【Bot】` and `【数据库】` logs |
+| Download 502/503 | Telegram unreachable, expired link, missing token | Check config and network |
+| Auto-download stuck at pending | Disabled, filtered out by type/size, bot not ready | Check download config and `【下载服务】` logs |
+| Auto-download fails | Network, expired URL, full disk | Fix cause, then “clear download markers” |
+| Thumbnail 415 | Not an image | Expected |
+| Thumbnail 500 | Corrupt/unsupported image, Pillow error | Clear cache, check logs |
+| Share page 404 | Unknown short_id or deleted file | Use a fresh link |
+| Video cannot seek | Chunked file has no Range support | Wait for local download, then play locally |
+| Login redirect loop | Proxy missing HTTPS headers or cookies blocked | Set `X-Forwarded-Proto`, check cookies |
+| API 401 | Session expired (24h) | Log in again |
+
+```bash
+docker compose logs --tail=200 gramdrive
+docker compose logs gramdrive 2>&1 | grep -E "ERROR|CRITICAL"
+docker compose logs gramdrive 2>&1 | grep "【下载服务】"
 ```
 
 ---
 
-## 💬 Contact & Support
+## Development & Testing
 
-### Get Help
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
 
-- 📖 **Documentation** - See this README and in-app "User Guide" page
-- 🐛 **Issue Reporting** - [GitHub Issues](https://github.com/ispace-top/GramDrive/issues)
-- 💬 **Discussion** - [GitHub Discussions](https://github.com/ispace-top/GramDrive/discussions)
-- 📧 **Email Contact** - kindom162@gmail.com
+ruff check app tests
+ruff format app tests
 
-### Project Information
+pytest
+```
 
-- 🏠 **Project Homepage** - https://github.com/ispace-top/GramDrive
-- 📦 **Docker Image** - https://hub.docker.com/r/wapedkj/gramdrive
-- 🔖 **Releases** - https://github.com/ispace-top/GramDrive/releases
-- 👤 **Author Profile** - https://github.com/ispace-top
+Tests use temporary directories, so `data/` is untouched. They cover filename sanitization, path traversal, Range parsing, password hashing, and database CRUD/migrations/statistics.
 
-### Support the Project
+Load testing:
 
-If this project helps you, welcome to:
+```bash
+locust -f scripts/locustfile.py --host http://127.0.0.1:8000
+```
 
-- ⭐ Star the project
-- 🔀 Fork and participate in development
-- 📢 Share with more people
-- 💰 [Sponsor the project](https://github.com/sponsors/ispace-top) (if possible)
+Before committing:
+
+1. `ruff check app tests` passes;
+2. `pytest` passes;
+3. Never commit `.env`, `data/` or `downloads/`;
+4. Use Conventional Commits (`fix:`, `feat:`, `docs:`…).
+
+---
+
+## What's New in 1.0.0
+
+This release is the result of a full review and stabilization pass.
+
+**Critical fixes**
+
+- `get_download_url()` returned a relative `file_path`, breaking **all Telegram downloads and auto-sync**; it now builds `https://api.telegram.org/file/bot<token>/...`.
+- `get_file_by_id()` omitted `local_path` / `mime_type`, which silently disabled **local-first serving, local-copy deletion and local thumbnails**.
+- Thumbnail size keys were Chinese while the API used `small/medium/large`, causing `KeyError` and HTTP 500.
+- `/share/{id}` referenced missing `download.html` / `error.html` templates, so every share page failed.
+- The download loop could reference an unbound `settings` variable and kill the background task.
+- Startup forced `auto_download_enabled = 1`, overriding a user's choice to disable it.
+- `DOWNLOAD_MAX_RETRIES` was dropped on save and `DOWNLOAD_THREADS` was ignored by the settings model.
+- Bot metadata registration was wrongly filtered by the auto-download size limit, hiding large files.
+
+**Security**
+
+- PBKDF2 password hashing with legacy upgrade; login throttling; constant-time comparisons.
+- Uploads, tags, thumbnail mutations and SSE now follow one auth policy.
+- Filename sanitization + path containment checks stop directory traversal.
+- Frontend escaping eliminates stored XSS via filenames.
+- Cookies set `Secure` automatically on HTTPS.
+
+**Performance & stability**
+
+- SQLite WAL, `busy_timeout`, foreign keys and indexes; reads no longer take the global lock.
+- 1-second settings cache; session checks skipped for static assets.
+- Rewritten download accelerator: bounded memory, ordered output, graceful fallback.
+- SSE uses per-client queues, so slow clients cannot steal events.
+- De-duplicated logging, quieter third-party loggers, static access at DEBUG.
+- Periodic session cleanup.
+- Fixed Docker bind-mount permissions and added healthchecks.
+
+**Engineering**
+
+- Single version source in `app/version.py`; removed unused `version_auto.py`.
+- Added pytest suite, `requirements-dev.txt` and a Locust script.
+- `.env` is now actually loaded.
+- Runtime and dev dependencies are separated.
+
+---
+
+## Roadmap
+
+- [ ] Multi-user accounts and expiring/read-only share links
+- [ ] Resumable auto-download (Range + temp files)
+- [ ] Channel history scan and metadata rebuild
+- [ ] WebDAV / S3-compatible layer
+- [ ] Tag management UI and tag filters
+- [ ] Range support for chunked files (video seeking)
+- [ ] Prometheus metrics and structured logs
+
+---
+
+## Contributing, Credits & License
+
+### Contributing
+
+1. Fork and create a feature branch;
+2. Keep ruff style (line length 100, double quotes);
+3. Add/update tests;
+4. Use Conventional Commits.
+
+### Credits
+
+Based on [buyi06/tgstate-python](https://github.com/buyi06/tgstate-python). Thanks to the original author and:
+
+[FastAPI](https://fastapi.tiangolo.com/) ·
+[python-telegram-bot](https://github.com/python-telegram-bot/python-telegram-bot) ·
+[httpx](https://www.python-httpx.org/) ·
+[Pillow](https://python-pillow.org/) ·
+[SQLite](https://www.sqlite.org/) ·
+[Uvicorn](https://www.uvicorn.org/) ·
+[Docker](https://www.docker.com/)
+
+### License
+
+[MIT License](LICENSE) © 2026 ispace
 
 ---
 
 <div align="center">
   <p>
-    <strong>Built with ❤️ for Telegram Enthusiasts</strong>
+    <a href="https://github.com/ispace-top/GramDrive">Home</a> ·
+    <a href="https://github.com/ispace-top/GramDrive/issues">Issues</a> ·
+    <a href="https://github.com/ispace-top/GramDrive/releases">Releases</a>
   </p>
-  <p>
-    <a href="https://github.com/ispace-top/GramDrive">🏠 Home</a> •
-    <a href="https://github.com/ispace-top/GramDrive/issues">🐛 Issues</a> •
-    <a href="https://github.com/ispace-top/GramDrive/discussions">💬 Discussions</a> •
-    <a href="https://github.com/ispace-top/GramDrive/releases">📦 Releases</a>
-  </p>
-  <p>
-    <sub>Built with FastAPI • Powered by Telegram</sub>
-  </p>
+  <sub>Built with FastAPI · Stored on Telegram</sub>
 </div>

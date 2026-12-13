@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文件分享 - Gram Drive</title>
+    <link rel="icon" href="/static/images/logo.png" type="image/png">
+    <link rel="stylesheet" href="/static/ui.css">
+    <style>
+        body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; }
+        .share-card { width: 100%; max-width: 560px; padding: 32px; background: var(--bg-surface, #fff); border: 1px solid var(--border-color, #e5e7eb); border-radius: 16px; }
+        .share-title { font-size: 16px; font-weight: 600; word-break: break-all; }
+        .share-meta { font-size: 13px; color: var(--text-secondary, #6b7280); margin-top: 4px; }
+        .share-row { display: flex; gap: 8px; margin-bottom: 16px; }
+        .share-label { display: block; font-size: 13px; color: var(--text-secondary, #6b7280); margin-bottom: 6px; }
+    </style>
+    <script>
+        (function () {
+            const pref = localStorage.getItem('tgstate_theme_pref') || 'auto';
+            const mode = pref === 'auto'
+                ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+                : pref;
+            document.documentElement.setAttribute('data-theme', mode);
+        })();
+    </script>
+</head>
+<body>
+    <div class="share-card">
+        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 20px;">
+            <div style="width: 44px; height: 44px; border-radius: 12px; background: rgba(59,130,246,.12); display: flex; align-items: center; justify-content: center; color: #3b82f6; flex: none;">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg>
+            </div>
+            <div style="min-width: 0;">
+                <div class="share-title">{{ file.filename }}</div>
+                <div class="share-meta">
+                    {{ file.filesize_formatted }}
+                    {% if file.upload_date %} · {{ file.upload_date }}{% endif %}
+                </div>
+            </div>
+        </div>
+
+        <a class="btn btn-primary" style="display: block; text-align: center; margin-bottom: 20px;" href="{{ file.file_url }}" download>
+            下载文件
+        </a>
+
+        <label class="share-label">直链</label>
+        <div class="share-row">
+            <input class="input-field" id="share-url" value="{{ file.file_url }}" readonly>
+            <button class="btn btn-secondary" type="button" onclick="copyValue('share-url')">复制</button>
+        </div>
+
+        <label class="share-label">Markdown</label>
+        <div class="share-row">
+            <input class="input-field" id="share-markdown" value="{{ file.markdown_code }}" readonly>
+            <button class="btn btn-secondary" type="button" onclick="copyValue('share-markdown')">复制</button>
+        </div>
+
+        <label class="share-label">HTML</label>
+        <div class="share-row">
+            <input class="input-field" id="share-html" value="{{ file.html_code }}" readonly>
+            <button class="btn btn-secondary" type="button" onclick="copyValue('share-html')">复制</button>
+        </div>
+    </div>
+
+    <script src="/static/ui.js"></script>
+    <script>
+        function copyValue(id) {
+            const input = document.getElementById(id);
+            if (!input) return;
+            input.select();
+            input.setSelectionRange(0, input.value.length);
+            const done = () => (window.Toast ? Toast.show('已复制') : null);
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(input.value).then(done).catch(done);
+            } else {
+                document.execCommand('copy');
+                done();
+            }
+        }
+    </script>
+</body>
+</html>

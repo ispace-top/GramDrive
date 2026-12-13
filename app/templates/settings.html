@@ -186,7 +186,7 @@ async function saveConfig(apply = false) {
         }
         // Convert DOWNLOAD_THREADS to integer and validate range
         if (key === 'DOWNLOAD_THREADS') {
-            const threads = parseInt(value) || 4;
+            const threads = parseInt(value) || 3;
             data[key] = Math.max(1, Math.min(16, threads));
         } else {
             data[key] = value;

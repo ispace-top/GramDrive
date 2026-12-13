@@ -1,10 +1,14 @@
 import asyncio
+import contextlib
 import io
 import mimetypes
 import os
 import time
+from collections import OrderedDict
 from functools import lru_cache
+from urllib.parse import quote
 
+import httpx
 import telegram
 from telegram.request import HTTPXRequest
 
@@ -18,21 +22,24 @@ CHUNK_SIZE_BYTES = int(19.5 * 1024 * 1024)
 
 logger = get_logger(__name__)
 
-# 为下载 URL 添加一个简单的内存缓存
-_download_url_cache = {}
-_download_url_cache_ttl = 300 # 5 minutes TTL
+# 大文件分块上传后生成的清单文件标识
+MANIFEST_HEADER = b"tgstate-blob\n"
+
+# 下载 URL 缓存：Telegram 返回的文件链接至少 1 小时内有效，
+# 这里缓存 5 分钟以减少 getFile 调用，并限制条目数量避免内存无限增长。
+_download_url_cache: OrderedDict[str, tuple[str, float]] = OrderedDict()
+_download_url_cache_ttl = 300
+_download_url_cache_maxsize = 2048
+
 
 class TelegramService:
     """
     用于与 Telegram Bot API 交互的服务。
     """
+
     def __init__(self, bot_token: str, channel_name: str):
         # 为大文件上传设置更长的超时时间 (例如 5 分钟)
-        request = HTTPXRequest(
-            connect_timeout=300.0,
-            read_timeout=300.0,
-            write_timeout=300.0
-        )
+        request = HTTPXRequest(connect_timeout=300.0, read_timeout=300.0, write_timeout=300.0)
         self.bot = telegram.Bot(token=bot_token, request=request)
         self.channel_name = channel_name
 
@@ -41,15 +48,17 @@ class TelegramService:
         try:
             with io.BytesIO(chunk_data) as document_chunk:
                 message = await self.bot.send_document(
-                    chat_id=self.channel_name,
-                    document=document_chunk,
-                    filename=chunk_name
+                    chat_id=self.channel_name, document=document_chunk, filename=chunk_name
                 )
             if message.document:
-                logger.debug(f"【Telegram】分块上传成功。分块名: {chunk_name}，file_id: {message.document.file_id[:16]}...")
+                logger.debug(
+                    f"【Telegram】分块上传成功。分块名: {chunk_name}，file_id: {message.document.file_id[:16]}..."
+                )
                 return message.document.file_id
         except Exception as e:
-            logger.error(f"【Telegram】上传分块失败。分块名: {chunk_name}，错误: {str(e)}", exc_info=e)
+            logger.error(
+                f"【Telegram】上传分块失败。分块名: {chunk_name}，错误: {str(e)}", exc_info=e
+            )
         return None
 
     async def _upload_as_chunks(self, file_path: str, original_filename: str) -> str | None:
@@ -68,7 +77,9 @@ class TelegramService:
                         break
 
                     chunk_name = f"{original_filename}.part{chunk_number}"
-                    logger.info(f"【Telegram】正在上传分块。分块名: {chunk_name}，分块号: {chunk_number}")
+                    logger.info(
+                        f"【Telegram】正在上传分块。分块名: {chunk_name}，分块号: {chunk_number}"
+                    )
 
                     with io.BytesIO(chunk) as chunk_io:
                         # 如果是第一个块，正常发送。否则，作为对第一个块的回复发送。
@@ -77,7 +88,7 @@ class TelegramService:
                             chat_id=self.channel_name,
                             document=chunk_io,
                             filename=chunk_name,
-                            reply_to_message_id=reply_to_id
+                            reply_to_message_id=reply_to_id,
                         )
 
                     # 如果是第一个块，保存其 message_id
@@ -88,24 +99,33 @@ class TelegramService:
                     chunk_file_ids.append(f"{message.message_id}:{message.document.file_id}")
                     chunk_number += 1
         except OSError as e:
-            logger.error(f"【Telegram】读取文件时出错。文件名: {original_filename}，错误: {str(e)}", exc_info=e)
+            logger.error(
+                f"【Telegram】读取文件时出错。文件名: {original_filename}，错误: {str(e)}",
+                exc_info=e,
+            )
             return None
         except Exception as e:
-            logger.error(f"【Telegram】发送文件分块时出错。文件名: {original_filename}，错误: {str(e)}", exc_info=e)
+            logger.error(
+                f"【Telegram】发送文件分块时出错。文件名: {original_filename}，错误: {str(e)}",
+                exc_info=e,
+            )
+            await self._cleanup_chunks(chunk_file_ids)
             return None
 
         # 生成并上传清单文件，同样作为对第一个块的回复
         manifest_content = f"tgstate-blob\n{original_filename}\n" + "\n".join(chunk_file_ids)
         manifest_name = f"{original_filename}.manifest"
 
-        logger.info(f"【Telegram】所有分块上传完毕。正在上传清单文件。文件名: {manifest_name}，分块数: {len(chunk_file_ids)}")
+        logger.info(
+            f"【Telegram】所有分块上传完毕。正在上传清单文件。文件名: {manifest_name}，分块数: {len(chunk_file_ids)}"
+        )
         try:
-            with io.BytesIO(manifest_content.encode('utf-8')) as manifest_file:
+            with io.BytesIO(manifest_content.encode("utf-8")) as manifest_file:
                 message = await self.bot.send_document(
                     chat_id=self.channel_name,
                     document=manifest_file,
                     filename=manifest_name,
-                    reply_to_message_id=first_message_id
+                    reply_to_message_id=first_message_id,
                 )
             if message.document:
                 logger.info(f"【Telegram】清单文件上传成功。文件名: {manifest_name}")
@@ -116,15 +136,28 @@ class TelegramService:
                 mime_type, _ = mimetypes.guess_type(original_filename)
                 short_id = database.add_file_metadata(
                     filename=original_filename,
-                    file_id=composite_id, # 我们存储复合ID
+                    file_id=composite_id,  # 我们存储复合ID
                     filesize=total_size,
-                    mime_type=mime_type
+                    mime_type=mime_type,
                 )
-                return short_id # 返回 short_id
+                return short_id  # 返回 short_id
         except Exception as e:
-            logger.error(f"【Telegram】上传清单文件时出错。文件名: {manifest_name}，错误: {str(e)}", exc_info=e)
+            logger.error(
+                f"【Telegram】上传清单文件时出错。文件名: {manifest_name}，错误: {str(e)}",
+                exc_info=e,
+            )
 
         return None
+
+    async def _cleanup_chunks(self, chunk_composite_ids: list[str]) -> None:
+        """上传中途失败时清理已发送的分块，避免频道中残留孤儿消息。"""
+        for composite_id in chunk_composite_ids:
+            try:
+                message_id = int(composite_id.split(":", 1)[0])
+            except (ValueError, IndexError):
+                continue
+            with contextlib.suppress(Exception):
+                await self.bot.delete_message(chat_id=self.channel_name, message_id=message_id)
 
     async def upload_file(self, file_path: str, file_name: str) -> str | None:
         """
@@ -145,7 +178,9 @@ class TelegramService:
         try:
             file_size = os.path.getsize(file_path)
         except OSError as e:
-            logger.error(f"【Telegram】无法获取文件大小。文件路径: {file_path}，错误: {str(e)}", exc_info=e)
+            logger.error(
+                f"【Telegram】无法获取文件大小。文件路径: {file_path}，错误: {str(e)}", exc_info=e
+            )
             return None
 
         if file_size >= CHUNK_SIZE_BYTES:
@@ -160,9 +195,7 @@ class TelegramService:
         try:
             with open(file_path, "rb") as document_file:
                 message = await self.bot.send_document(
-                    chat_id=self.channel_name,
-                    document=document_file,
-                    filename=file_name
+                    chat_id=self.channel_name, document=document_file, filename=file_name
                 )
             if message.document:
                 # 将小文件的元数据存入数据库
@@ -171,56 +204,145 @@ class TelegramService:
                 mime_type, _ = mimetypes.guess_type(file_name)
                 short_id = database.add_file_metadata(
                     filename=file_name,
-                    file_id=composite_id, # 存储复合ID
+                    file_id=composite_id,  # 存储复合ID
                     filesize=file_size,
-                    mime_type=mime_type
+                    mime_type=mime_type,
                 )
                 logger.info(f"【Telegram】文件上传成功。文件名: {file_name}，short_id: {short_id}")
-                return short_id # 返回 short_id
+                return short_id  # 返回 short_id
         except Exception as e:
-            logger.error(f"【Telegram】上传文件到 Telegram 时出错。文件名: {file_name}，错误: {str(e)}", exc_info=e)
+            logger.error(
+                f"【Telegram】上传文件到 Telegram 时出错。文件名: {file_name}，错误: {str(e)}",
+                exc_info=e,
+            )
 
         return None
 
     async def get_download_url(self, file_id: str) -> str | None:
-        """
-        为给定的 file_id 获取临时下载链接。
-        使用内存缓存，减少对 Telegram API 的频繁请求。
+        """获取可直接用于 HTTP 下载的完整文件链接。
 
-        参数:
-            file_id: 来自 Telegram 的文件 ID。
-
-        返回:
-            如果成功，则返回临时下载链接，否则返回 None。
+        Telegram 的 ``getFile`` 只返回相对路径（如 ``documents/file_1.pdf``），
+        必须拼接 ``https://api.telegram.org/file/bot<token>/`` 才能访问。
         """
-        # Check cache first
         cached_entry = _download_url_cache.get(file_id)
         if cached_entry:
             url, timestamp = cached_entry
             if (time.time() - timestamp) < _download_url_cache_ttl:
-                logger.debug(f"Cache hit for download URL: {file_id}")
+                _download_url_cache.move_to_end(file_id)
+                logger.debug("命中下载链接缓存: %s", file_id)
                 return url
-            else:
-                logger.debug(f"Cache expired for download URL: {file_id}")
+            _download_url_cache.pop(file_id, None)
 
         try:
             file = await self.bot.get_file(file_id)
-            url = file.file_path
-            if url:
-                _download_url_cache[file_id] = (url, time.time())
-                logger.debug(f"Cache miss, fetched and cached download URL for: {file_id}")
-            return url
-        except Exception as e:
-            logger.error(f"从 Telegram 获取下载链接时出错: {e}", exc_info=True)
+        except Exception as exc:
+            logger.error("从 Telegram 获取文件信息失败: %s", exc)
             return None
 
-    async def try_get_manifest_original_filename(self, manifest_file_id: str) -> tuple[bool, str | None, str | None]:
+        file_path = (file.file_path or "").strip()
+        if not file_path:
+            logger.error("Telegram 未返回 file_path: %s", file_id)
+            return None
+
+        if file_path.startswith(("http://", "https://")):
+            url = file_path
+        elif os.path.isabs(file_path):
+            # Local Bot API Server 模式返回服务器本地绝对路径，无法直接通过 HTTP 访问
+            logger.error(
+                "检测到 Local Bot API Server 的本地文件路径，暂不支持流式下载: %s", file_path
+            )
+            return None
+        else:
+            url = f"{self.bot.base_file_url}/{quote(file_path, safe='/')}"
+
+        _download_url_cache[file_id] = (url, time.time())
+        _download_url_cache.move_to_end(file_id)
+        while len(_download_url_cache) > _download_url_cache_maxsize:
+            _download_url_cache.popitem(last=False)
+        return url
+
+    @staticmethod
+    async def _stream_prefix(
+        client: httpx.AsyncClient, url: str, size: int, headers: dict | None
+    ) -> bytes:
+        try:
+            async with client.stream(
+                "GET", url, headers=headers, follow_redirects=True
+            ) as response:
+                if response.status_code not in (200, 206):
+                    return b""
+                data = b""
+                async for chunk in response.aiter_bytes(size):
+                    data += chunk
+                    if len(data) >= size:
+                        break
+                return data[:size]
+        except httpx.HTTPError:
+            return b""
+
+    @classmethod
+    async def _read_prefix(cls, client: httpx.AsyncClient, url: str, size: int = 16) -> bytes:
+        """只读取文件开头少量字节，用于识别清单文件。
+
+        优先使用 Range 减少服务端读取量；若服务端拒绝 Range 请求则退回普通流式读取。
+        """
+        data = await cls._stream_prefix(client, url, size, {"Range": f"bytes=0-{size - 1}"})
+        if not data:
+            data = await cls._stream_prefix(client, url, size, None)
+        return data
+
+    async def _fetch_manifest_chunks(
+        self, client: httpx.AsyncClient, manifest_url: str
+    ) -> list[str]:
+        """读取清单内容并返回所有分块的下载 URL。"""
+        async with client.stream("GET", manifest_url, follow_redirects=True) as response:
+            response.raise_for_status()
+            content = await response.aread()
+
+        if not content.startswith(MANIFEST_HEADER):
+            raise ValueError("清单文件格式不正确")
+
+        lines = content.decode("utf-8").strip().split("\n")
+        chunk_composite_ids = [line.strip() for line in lines[2:] if line.strip()]
+
+        sources: list[str] = []
+        for composite_id in chunk_composite_ids:
+            actual_chunk_id = composite_id.split(":", 1)[-1]
+            chunk_url = await self.get_download_url(actual_chunk_id)
+            if chunk_url:
+                sources.append(chunk_url)
+        return sources
+
+    async def get_download_sources(
+        self, client: httpx.AsyncClient, file_id: str
+    ) -> list[str] | None:
+        """返回文件内容对应的一个或多个 HTTP 下载链接。
+
+        普通文件返回单元素列表；分块上传的大文件会先识别清单文件，
+        再返回全部分块的链接（按顺序）。失败返回 ``None``。
+        """
+        url = await self.get_download_url(file_id)
+        if not url:
+            return None
+
+        prefix = await self._read_prefix(client, url, len(MANIFEST_HEADER))
+        if prefix != MANIFEST_HEADER:
+            return [url]
+
+        try:
+            return await self._fetch_manifest_chunks(client, url)
+        except Exception as exc:
+            logger.error("解析清单文件失败: %s", exc)
+            return None
+
+    async def try_get_manifest_original_filename(
+        self, manifest_file_id: str
+    ) -> tuple[bool, str | None, str | None]:
         download_url = await self.get_download_url(manifest_file_id)
         if not download_url:
             return False, None, "无法获取下载链接（文件可能已过期或不存在）"
 
         try:
-            import httpx
             async with httpx.AsyncClient(timeout=60.0) as client:
                 resp = await client.get(download_url)
                 resp.raise_for_status()
@@ -253,18 +375,15 @@ class TelegramService:
             reason 可以是 'deleted', 'not_found', 或 'error'。
         """
         try:
-            await self.bot.delete_message(
-                chat_id=self.channel_name,
-                message_id=message_id
-            )
+            await self.bot.delete_message(chat_id=self.channel_name, message_id=message_id)
             return (True, "已删除")
         except telegram.error.BadRequest as e:
-            if "未找到" in str(e).lower():
+            message = str(e).lower()
+            if "not found" in message or "message to delete not found" in message:
                 logger.info("消息 %s 未找到，视为已删除", message_id)
                 return (True, "not_found")
-            else:
-                logger.warning("删除消息 %s 失败 (BadRequest): %s", message_id, e)
-                return (False, "错误")
+            logger.warning("删除消息 %s 失败 (BadRequest): %s", message_id, e)
+            return (False, "错误")
         except Exception as e:
             logger.error("删除消息 %s 时发生未知错误: %s", message_id, e)
             return (False, "错误")
@@ -288,11 +407,11 @@ class TelegramService:
             "main_message_deleted": False,
             "main_delete_reason": "",
             "is_manifest": False,
-            "reason": ""
+            "reason": "",
         }
 
         try:
-            main_message_id_str, main_actual_file_id = file_id.split(':', 1)
+            main_message_id_str, main_actual_file_id = file_id.split(":", 1)
             main_message_id = int(main_message_id_str)
         except (ValueError, IndexError):
             results["status"] = "error"
@@ -306,15 +425,16 @@ class TelegramService:
             results["reason"] = f"无法获取 {main_actual_file_id} 的下载 URL。"
         else:
             try:
-                import httpx
                 async with httpx.AsyncClient(timeout=60.0) as client:
                     response = await client.get(download_url)
-                    if response.status_code == 200 and response.content.startswith(b'tgstate-blob\n'):
+                    if response.status_code == 200 and response.content.startswith(
+                        b"tgstate-blob\n"
+                    ):
                         results["is_manifest"] = True
                         logger.info("文件 %s 是清单文件，开始删除分块", file_id)
 
-                        manifest_content = response.content.decode('utf-8')
-                        lines = manifest_content.strip().split('\n')
+                        manifest_content = response.content.decode("utf-8")
+                        lines = manifest_content.strip().split("\n")
                         chunk_composite_ids = [cid for cid in lines[2:] if cid.strip()]
 
                         chunk_items: list[tuple[str, int]] = []
@@ -333,7 +453,10 @@ class TelegramService:
                                 ok, _ = await self.delete_message(message_id)
                                 return chunk_id, ok
 
-                        tasks = [asyncio.create_task(delete_one(chunk_id, mid)) for chunk_id, mid in chunk_items]
+                        tasks = [
+                            asyncio.create_task(delete_one(chunk_id, mid))
+                            for chunk_id, mid in chunk_items
+                        ]
                         for fut in asyncio.as_completed(tasks):
                             try:
                                 chunk_id, ok = await fut
@@ -363,18 +486,18 @@ class TelegramService:
             logger.warning("删除主消息 %s 失败", main_message_id)
 
         # 步骤 3: 决定最终状态
-        if results["main_message_deleted"] and (not results["is_manifest"] or not results["failed_chunks"]):
-             results["status"] = "success"
+        if results["main_message_deleted"] and (
+            not results["is_manifest"] or not results["failed_chunks"]
+        ):
+            results["status"] = "success"
         else:
-             results["status"] = "partial_failure"
-             if not results["main_message_deleted"]:
-                 results["reason"] += " 删除主消息失败。"
-             if results["failed_chunks"]:
-                 results["reason"] += f" 删除 {len(results['failed_chunks'])} 个分块失败。"
-
+            results["status"] = "partial_failure"
+            if not results["main_message_deleted"]:
+                results["reason"] += " 删除主消息失败。"
+            if results["failed_chunks"]:
+                results["reason"] += f" 删除 {len(results['failed_chunks'])} 个分块失败。"
 
         return results
-
 
     async def list_files_in_channel(self) -> list[dict]:
         """
@@ -398,7 +521,7 @@ class TelegramService:
                 messages = await self.bot.get_chat_history(
                     chat_id=self.channel_name,
                     limit=100,
-                    offset_id=last_message_id if last_message_id else 0
+                    offset_id=last_message_id if last_message_id else 0,
                 )
             except Exception as e:
                 logger.error("获取聊天历史时出错: %s", e)
@@ -412,32 +535,38 @@ class TelegramService:
                 if message.document:
                     doc = message.document
                     # 小于20MB的普通文件
-                    if doc.file_size < CHUNK_SIZE_BYTES and not doc.file_name.endswith('.manifest'):
-                        files.append({
-                            "name": doc.file_name,
-                            "file_id": doc.file_id,
-                            "size": doc.file_size
-                        })
+                    file_name = doc.file_name or ""
+                    if (
+                        doc.file_size
+                        and doc.file_size < CHUNK_SIZE_BYTES
+                        and not file_name.endswith(".manifest")
+                    ):
+                        files.append(
+                            {"name": doc.file_name, "file_id": doc.file_id, "size": doc.file_size}
+                        )
                     # 清单文件
-                    elif doc.file_name.endswith('.manifest'):
+                    elif file_name.endswith(".manifest"):
                         # 下载并解析清单文件以获取原始文件名和大小
                         manifest_url = await self.get_download_url(doc.file_id)
                         if not manifest_url:
                             continue
 
-                        import httpx
-                        async with httpx.AsyncClient() as client:
+                        async with httpx.AsyncClient(timeout=60.0) as client:
                             try:
                                 resp = await client.get(manifest_url)
-                                if resp.status_code == 200 and resp.content.startswith(b'tgstate-blob\n'):
-                                    lines = resp.content.decode('utf-8').strip().split('\n')
+                                if resp.status_code == 200 and resp.content.startswith(
+                                    b"tgstate-blob\n"
+                                ):
+                                    lines = resp.content.decode("utf-8").strip().split("\n")
                                     original_filename = lines[1]
                                     # 注意：这里我们无法轻易获得原始总大小，暂时留空
-                                    files.append({
-                                        "name": original_filename,
-                                        "file_id": doc.file_id, # 关键：使用清单文件的ID
-                                        "size": None # 标记为未知大小
-                                    })
+                                    files.append(
+                                        {
+                                            "name": original_filename,
+                                            "file_id": doc.file_id,  # 关键：使用清单文件的ID
+                                            "size": None,  # 标记为未知大小
+                                        }
+                                    )
                             except httpx.RequestError:
                                 continue
 
@@ -447,6 +576,7 @@ class TelegramService:
 
         logger.info("文件列表获取完毕，共找到 %s 个有效文件", len(files))
         return files
+
 
 @lru_cache
 def get_telegram_service() -> TelegramService:
@@ -459,3 +589,9 @@ def get_telegram_service() -> TelegramService:
     if not bot_token or not channel_name:
         raise RuntimeError("Telegram 未配置完成")
     return TelegramService(bot_token=bot_token, channel_name=channel_name)
+
+
+def reset_telegram_service() -> None:
+    """清除 TelegramService 单例缓存（配置变更后调用）。"""
+    get_telegram_service.cache_clear()
+    _download_url_cache.clear()
