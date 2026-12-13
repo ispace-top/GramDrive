@@ -12,7 +12,7 @@ __description__ = "基于 Telegram 的私有云存储与媒体中心"
 VERSION_HISTORY = [
     {
         "version": "1.0.0",
-        "date": "2026-01",
+        "date": "2026-12",
         "changes": [
             "修复 Telegram 下载链接为相对路径导致下载与自动同步全部失败的问题",
             "修复本地文件优先策略、缩略图尺寸映射与 /share 分享页缺失模板",
@@ -26,7 +26,7 @@ VERSION_HISTORY = [
     },
     {
         "version": "0.9.0",
-        "date": "2025-12",
+        "date": "2026-01",
         "changes": [
             "自动下载与本地缓存",
             "统计仪表板、标签系统与图床页面",
