@@ -780,7 +780,8 @@ locust -f scripts/locustfile.py --host http://127.0.0.1:8000
 - 允许把**纯数字 Telegram 用户 ID** 作为 `CHANNEL_NAME`，可直接用 Bot 私聊作为存储目标（此前只接受 `@username` 或 `-100...`）。
 - 修复小文件在文件列表中显示为 `0.00 MB` 的问题，改为 `B / KB / MB / GB` 自适应。
 - 自动下载失败日志补充异常类型与堆栈，便于定位瞬时网络错误。
-- 跳过超过 Bot API 20MB 下载限制的用户直发文件，避免出现无法下载的“幽灵记录”。
+- 跳过超过 Bot API 20MB 下载限制的用户直发文件，避免出现无法下载的“幽灵记录”；私聊中会提示改走网页/PicGo 上传。
+- 扩大 Telegram Bot HTTP 连接池，修复并发自动下载时出现 `Pool timeout` 的问题。
 
 ## 1.0.0 主要变更
 

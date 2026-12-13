@@ -115,6 +115,14 @@ async def handle_new_file(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 file_size_mb,
                 file_name,
             )
+            if message.chat.type == "private":
+                try:
+                    await message.reply_text(
+                        "这个文件超过 Telegram Bot API 约 20MB 的下载限制，已跳过。"
+                        "请通过 GramDrive 网页或 PicGo 上传，应用会自动分块存储。"
+                    )
+                except Exception as exc:
+                    logger.debug("【Bot】发送超大文件提示失败: %s", exc)
             return
 
         # 使用复合ID "message_id:file_id"

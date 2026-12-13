@@ -661,7 +661,8 @@ Before committing:
 - Allow a **numeric Telegram user ID** as `CHANNEL_NAME`, so a bot DM can be used as the storage target (previously only `@username` or `-100...` were accepted).
 - Fix small files showing as `0.00 MB`; sizes now adapt between `B / KB / MB / GB`.
 - Add exception type and traceback to auto-download failure logs for easier diagnosis of transient network errors.
-- Skip user-sent files above the ~20MB Bot API download limit so they no longer leave undownloadable records.
+- Skip user-sent files above the ~20MB Bot API download limit so they no longer leave undownloadable records; in private chats the bot now explains the web/PicGo alternative.
+- Increase the Telegram Bot HTTP connection pool to prevent `Pool timeout` during concurrent auto-downloads.
 
 ## What's New in 1.0.0
 
