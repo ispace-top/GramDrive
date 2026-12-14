@@ -149,6 +149,53 @@
         </div>
     </div>
 
+    <!-- 大文件与 Local Bot API Server -->
+    <div class="card" id="local-bot-api" style="margin-bottom: 24px;">
+        <div class="card-header">
+            <h2 style="margin: 0; font-size: 20px; font-weight: 600;">📦 大文件与 Local Bot API Server（最大 2GB）</h2>
+        </div>
+        <div class="card-body">
+            <p style="line-height: 1.8; color: var(--text-secondary);">
+                官方 Telegram Bot API 的 <code>getFile</code> 下载上限约为 <strong>20MB</strong>。
+                转发给 Bot 的超过 20MB 的文件会被跳过并提示；网页上传和 PicGo 上传会自动分块，不受此限制。
+                如需自动下载并分享最大约 <strong>2GB</strong> 的转发文件，可以部署 Local Bot API Server（<code>--local</code>）。
+            </p>
+
+            <h3 style="font-size: 16px; margin: 24px 0 12px; color: var(--primary-color);">启用步骤</h3>
+            <ol style="line-height: 1.9; color: var(--text-secondary); padding-left: 24px;">
+                <li>在 <a href="https://my.telegram.org/apps" target="_blank" rel="noopener" style="color: var(--primary-color);">my.telegram.org/apps</a> 创建一个应用，获取 <code>api_id</code> 和 <code>api_hash</code>。这是账号级 API 凭证，不是 BotFather 的 Bot Token。</li>
+                <li>在项目根目录的 <code>.env</code> 中加入：</li>
+            </ol>
+            <pre style="background: var(--bg-surface-hover); padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px;">TELEGRAM_API_ID=123456
+TELEGRAM_API_HASH=your_api_hash</pre>
+            <ol start="3" style="line-height: 1.9; color: var(--text-secondary); padding-left: 24px;">
+                <li>使用 Local Bot API 覆盖文件启动：</li>
+            </ol>
+            <pre style="background: var(--bg-surface-hover); padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px;">docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build</pre>
+            <p style="line-height: 1.8; color: var(--text-secondary);">
+                该命令会启动 <code>telegram-bot-api</code> 容器，并与 GramDrive 共享
+                <code>telegram-bot-api-data</code> 卷。Local Bot API Server 的 8081 端口不会暴露到宿主机。
+            </p>
+
+            <h3 style="font-size: 16px; margin: 24px 0 12px; color: var(--primary-color);">验证方式</h3>
+            <pre style="background: var(--bg-surface-hover); padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px;">docker compose -f docker-compose.yml -f docker-compose.local.yml ps
+docker logs -f gramdrive-bot-api</pre>
+            <ol style="line-height: 1.9; color: var(--text-secondary); padding-left: 24px;">
+                <li>向 Bot 私聊转发一个大于 20MB 的视频；</li>
+                <li>在文件管理页面应能看到该文件进入“下载中/已下载”；</li>
+                <li>访问 <code>/d/{short_id}</code> 应能正常下载，并支持 Range 请求。</li>
+            </ol>
+
+            <h3 style="font-size: 16px; margin: 24px 0 12px; color: var(--primary-color);">注意事项</h3>
+            <ul style="line-height: 1.9; color: var(--text-secondary); padding-left: 24px;">
+                <li>API ID/Hash 请只保存在本机 <code>.env</code> 中，不要提交到仓库；</li>
+                <li>GramDrive 需要与 Local Bot API Server 共享文件卷，否则无法读取服务器返回的本地路径；</li>
+                <li>官方 Bot API 模式仍保持约 20MB 限制；未启用本地服务器时，超大转发文件请使用网页或 PicGo 上传；</li>
+                <li>首次下载大文件会先落入 Local Bot API Server 的共享卷，再由 GramDrive 复制到 <code>DOWNLOADS</code> 目录。</li>
+            </ul>
+        </div>
+    </div>
+
     <!-- 常见问题 -->
     <div class="card" style="margin-bottom: 24px;">
         <div class="card-header">

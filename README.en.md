@@ -699,6 +699,12 @@ Before committing:
 
 ---
 
+## What's New in 1.1.1
+
+- The Settings page now shows a **Large files / Local Bot API Server** status card: current API mode, per-file limit, API/File base URLs and shared-volume paths, plus setup steps and the restart command.
+- The Guide page now covers Local Bot API Server (up to ~2GB): deployment, verification and caveats.
+- `/api/app-config` now exposes `telegram` mode details for the UI.
+
 ## What's New in 1.1.0
 
 - Added **Local Bot API Server (`--local`)** support for forwarded files up to about 2GB.

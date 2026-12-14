@@ -1,6 +1,6 @@
 """GramDrive 版本信息（项目内唯一版本来源）。"""
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 __author__ = "ispace"
 __email__ = "kindom162@gmail.com"
 __github__ = "https://github.com/ispace-top"
@@ -10,6 +10,15 @@ __description__ = "基于 Telegram 的私有云存储与媒体中心"
 
 # 版本历史（仅保留里程碑版本）
 VERSION_HISTORY = [
+    {
+        "version": "1.1.1",
+        "date": "2026-12",
+        "changes": [
+            "系统设置页展示 Telegram API 模式、单文件上限、端点与共享卷路径",
+            "使用引导新增 Local Bot API Server（最大 2GB）部署、验证与注意事项",
+            "/api/app-config 返回 telegram 模式信息供页面展示",
+        ],
+    },
     {
         "version": "1.1.0",
         "date": "2026-12",

@@ -13,10 +13,16 @@ from pydantic import BaseModel, Field
 from telegram.request import HTTPXRequest
 
 from .. import database
-from ..core.config import get_app_settings, invalidate_settings_cache
+from ..core.config import (
+    TELEGRAM_CLOUD_DOWNLOAD_LIMIT_BYTES,
+    get_app_settings,
+    get_telegram_endpoint_config,
+    invalidate_settings_cache,
+)
 from ..core.http_client import apply_runtime_settings
 from ..core.logging_config import get_logger
 from ..core.security import hash_password, is_password_hash
+from ..core.utils import format_size
 from .auth import COOKIE_NAME, SESSION_TTL_HOURS
 from .common import http_error
 
@@ -97,6 +103,11 @@ def _secure_cookie(request: Request) -> bool:
 async def get_app_config(request: Request):
     cfg = get_app_settings()
     db_settings = database.get_app_settings_from_db()
+    endpoint = get_telegram_endpoint_config()
+    local_mode = bool(endpoint["local_mode"])
+    max_file_size = (
+        endpoint["local_max_size"] if local_mode else TELEGRAM_CLOUD_DOWNLOAD_LIMIT_BYTES
+    )
     return {
         "status": "ok",
         "cfg": {
@@ -111,6 +122,15 @@ async def get_app_config(request: Request):
             "ready": bool(getattr(request.app.state, "bot_ready", False)),
             "running": bool(getattr(request.app.state, "bot_app", None)),
             "error": getattr(request.app.state, "bot_error", None),
+        },
+        "telegram": {
+            "local_mode": local_mode,
+            "max_file_size": max_file_size,
+            "max_file_size_formatted": format_size(max_file_size),
+            "api_base": endpoint["api_base"] or "https://api.telegram.org/bot",
+            "file_base": endpoint["file_base"] or "https://api.telegram.org/file/bot",
+            "local_file_root": endpoint["local_file_root"],
+            "local_file_mount": endpoint["local_file_mount"],
         },
     }
 

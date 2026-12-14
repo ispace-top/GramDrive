@@ -34,6 +34,11 @@ def test_welcome_login_and_auth_flow(tmp_path, monkeypatch):
         assert client.get("/api/files").json() == []
         assert client.get("/api/stats/dashboard").status_code == 200
 
+        app_config = client.get("/api/app-config").json()
+        assert app_config["telegram"]["local_mode"] is False
+        assert app_config["telegram"]["max_file_size"] > 0
+        assert app_config["telegram"]["api_base"].startswith("https://")
+
         # 分享页：未知 ID 返回带模板的 404，而不是 500
         response = client.get("/share/unknown")
         assert response.status_code == 404

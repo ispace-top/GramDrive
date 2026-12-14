@@ -7,16 +7,15 @@ from telegram import Update
 from telegram.ext import Application, ContextTypes, MessageHandler, filters
 
 from . import database
-from .core.config import get_telegram_endpoint_config
+from .core.config import TELEGRAM_CLOUD_DOWNLOAD_LIMIT_BYTES, get_telegram_endpoint_config
 from .core.logging_config import get_logger
 from .events import build_file_event, file_update_queue
 from .services.telegram_service import get_telegram_service
 
 logger = get_logger(__name__)
 
-# Telegram Bot API 的 getFile 下载上限约为 20MB。
-# 用户直接发到聊天里的更大文件无法通过 Bot API 下载，登记后也无法分享或缓存。
-BOT_API_DOWNLOAD_LIMIT_BYTES = int(19.5 * 1024 * 1024)
+# 官方 Bot API 下载上限约 20MB；Local Bot API Server 模式改用配置的 2GB 上限。
+BOT_API_DOWNLOAD_LIMIT_BYTES = TELEGRAM_CLOUD_DOWNLOAD_LIMIT_BYTES
 
 
 def _get_bot_settings(context: ContextTypes.DEFAULT_TYPE) -> dict:

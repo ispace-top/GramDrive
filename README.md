@@ -819,6 +819,14 @@ locust -f scripts/locustfile.py --host http://127.0.0.1:8000
 
 ---
 
+## 1.1.1 文档与界面
+
+- 系统设置页新增「大文件 / Local Bot API Server」状态卡片：
+  - 当前 API 模式、单文件上限、API Base / File Base、共享卷路径；
+  - API ID/Hash 配置步骤与重启命令。
+- 使用引导新增 Local Bot API Server（最大约 2GB）部署、验证与注意事项章节。
+- `/api/app-config` 增加 `telegram` 模式信息，页面不再依赖猜测当前限制。
+
 ## 1.1.0 新功能
 
 - 新增 **Local Bot API Server（`--local`）** 支持，可下载并自动缓存最大约 2GB 的转发文件。

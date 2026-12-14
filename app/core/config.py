@@ -8,6 +8,9 @@ from typing import Any
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# 官方 Telegram Bot API getFile 下载上限（留 0.5MB 缓冲）
+TELEGRAM_CLOUD_DOWNLOAD_LIMIT_BYTES = int(19.5 * 1024 * 1024)
+
 # 占位符：从 .env.example 直接复制而未修改的值不应被视为有效配置
 TOKEN_PLACEHOLDERS = {
     "your_telegram_bot_token",

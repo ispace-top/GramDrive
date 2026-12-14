@@ -74,6 +74,36 @@
             </div>
         </div>
 
+        <!-- 大文件 / Local Bot API -->
+        <div class="card" id="local-bot-api-card">
+            <h2 style="font-size: 16px; font-weight: 600; margin-bottom: 16px; display: flex; align-items: center; gap: 8px;">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                大文件 / Local Bot API Server
+            </h2>
+            <p class="text-sm text-muted" style="line-height: 1.7; margin-bottom: 16px;">
+                官方 Telegram Bot API 的下载上限约为 20MB。部署 Local Bot API Server（<code>--local</code>）后，可自动下载、分享和缓存最大约 2GB 的转发文件。该配置通过环境变量生效，需重启容器。
+            </p>
+            <div style="background: var(--bg-surface-hover); border-radius: 10px; padding: 16px; margin-bottom: 16px; line-height: 1.9;">
+                <div>当前模式：<strong id="telegramMode">加载中…</strong></div>
+                <div>单文件上限：<strong id="telegramMaxSize">加载中…</strong></div>
+                <div>API Base：<code id="telegramApiBase">-</code></div>
+                <div>File Base：<code id="telegramFileBase">-</code></div>
+                <div>本地文件卷：<code id="telegramLocalPaths">-</code></div>
+            </div>
+            <h3 style="font-size: 14px; font-weight: 600; margin-bottom: 8px;">如何启用 2GB 下载</h3>
+            <ol class="text-sm text-muted" style="line-height: 1.9; padding-left: 22px; margin-bottom: 16px;">
+                <li>在 <a href="https://my.telegram.org/apps" target="_blank" rel="noopener" style="color: var(--primary-color);">my.telegram.org/apps</a> 创建应用，获取 <code>api_id</code> / <code>api_hash</code>（不是 Bot Token）；</li>
+                <li>在 <code>.env</code> 中填写 <code>TELEGRAM_API_ID</code> 和 <code>TELEGRAM_API_HASH</code>；</li>
+                <li>重启服务：<code>docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build</code>。</li>
+            </ol>
+            <pre style="background: var(--bg-surface-hover); padding: 12px; border-radius: 8px; font-size: 12px; overflow-x: auto; margin-bottom: 16px;">TELEGRAM_API_ID=123456
+TELEGRAM_API_HASH=your_api_hash</pre>
+            <p class="text-sm text-muted" style="line-height: 1.7; margin: 0;">
+                API ID/Hash 属于账号级凭证，不会保存在本应用数据库中，请勿提交到仓库。
+                详细部署与验证方式见 <a href="/guide#local-bot-api" style="color: var(--primary-color);">使用引导</a>。
+            </p>
+        </div>
+
         <!-- 维护更新 -->
         <!-- 自动更新功能已移除，此处保留空位以便未来扩展 -->
 
@@ -113,6 +143,21 @@ function initData() {
                 BOT_TOKEN_SET: data.cfg.BOT_TOKEN_SET,
                 PICGO_API_KEY_SET: data.cfg.PICGO_API_KEY_SET
             };
+
+            const tg = data.telegram || {};
+            const setText = (id, value) => {
+                const el = document.getElementById(id);
+                if (el) el.textContent = value;
+            };
+            setText('telegramMode', tg.local_mode ? 'Local Bot API Server（最大约 2GB）' : '官方 Bot API（约 20MB）');
+            setText('telegramMaxSize', tg.max_file_size_formatted || '-');
+            setText('telegramApiBase', tg.api_base || '-');
+            setText('telegramFileBase', tg.file_base || '-');
+            if (tg.local_mode) {
+                setText('telegramLocalPaths', `${tg.local_file_root || '-'} → ${tg.local_file_mount || '-'}`);
+            } else {
+                setText('telegramLocalPaths', '未启用（使用官方 API，无需共享卷）');
+            }
 
             for (let k in data.cfg) {
                 const el = document.getElementsByName(k)[0];
