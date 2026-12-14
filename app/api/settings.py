@@ -43,6 +43,12 @@ class AppConfigRequest(BaseModel):
     BASE_URL: str | None = None
     PICGO_API_KEY: str | None = None
     DOWNLOAD_THREADS: int | None = Field(default=None, ge=1, le=16)
+    TELEGRAM_API_BASE: str | None = None
+    TELEGRAM_FILE_BASE: str | None = None
+    TELEGRAM_LOCAL_MODE: bool | None = None
+    TELEGRAM_LOCAL_FILE_ROOT: str | None = None
+    TELEGRAM_LOCAL_FILE_MOUNT: str | None = None
+    TELEGRAM_LOCAL_MAX_FILE_SIZE: int | None = Field(default=None, ge=1024 * 1024)
 
 
 def _is_valid_channel(value: str) -> bool:
@@ -70,6 +76,22 @@ def _validate_config(cfg: dict) -> None:
     base_url = (cfg.get("BASE_URL") or "").strip()
     if base_url and not (base_url.startswith("http://") or base_url.startswith("https://")):
         raise http_error(400, "BASE_URL 必须以 http:// 或 https:// 开头", code="invalid_base_url")
+
+    for key, label in (
+        ("TELEGRAM_API_BASE", "Telegram API Base"),
+        ("TELEGRAM_FILE_BASE", "Telegram File Base"),
+    ):
+        value = (cfg.get(key) or "").strip()
+        if value and not (value.startswith("http://") or value.startswith("https://")):
+            raise http_error(400, f"{label} 必须以 http:// 或 https:// 开头", code="invalid_telegram_url")
+
+    for key, label in (
+        ("TELEGRAM_LOCAL_FILE_ROOT", "本地 Bot API 文件根目录"),
+        ("TELEGRAM_LOCAL_FILE_MOUNT", "本地 Bot API 文件挂载目录"),
+    ):
+        value = (cfg.get(key) or "").strip()
+        if value and not value.startswith("/"):
+            raise http_error(400, f"{label} 必须是绝对路径", code="invalid_local_path")
 
 
 def _merge_config(existing: dict, incoming: dict) -> dict:
@@ -117,6 +139,14 @@ async def get_app_config(request: Request):
             "BASE_URL": cfg.get("BASE_URL") or "",
             "PICGO_API_KEY_SET": bool(cfg.get("PICGO_API_KEY")),
             "DOWNLOAD_THREADS": db_settings.get("DOWNLOAD_THREADS") or 3,
+            "TELEGRAM_API_BASE": cfg.get("TELEGRAM_API_BASE") or "",
+            "TELEGRAM_FILE_BASE": cfg.get("TELEGRAM_FILE_BASE") or "",
+            "TELEGRAM_LOCAL_MODE": bool(cfg.get("TELEGRAM_LOCAL_MODE")),
+            "TELEGRAM_LOCAL_FILE_ROOT": cfg.get("TELEGRAM_LOCAL_FILE_ROOT") or "",
+            "TELEGRAM_LOCAL_FILE_MOUNT": cfg.get("TELEGRAM_LOCAL_FILE_MOUNT") or "",
+            "TELEGRAM_LOCAL_MAX_FILE_SIZE": int(
+                cfg.get("TELEGRAM_LOCAL_MAX_FILE_SIZE") or 2 * 1024 * 1024 * 1024
+            ),
         },
         "bot": {
             "ready": bool(getattr(request.app.state, "bot_ready", False)),

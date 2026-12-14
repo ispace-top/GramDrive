@@ -819,6 +819,17 @@ locust -f scripts/locustfile.py --host http://127.0.0.1:8000
 
 ---
 
+## 1.1.2 设置页配置
+
+- 系统设置 → Telegram 配置分组新增可选的 Local Bot API Server 参数：
+  - Telegram API Base / File Base；
+  - 是否启用 Local Bot API；
+  - 本地文件根目录 / 挂载目录；
+  - 单文件上限（MB）。
+- 上述参数保存到数据库，优先级为数据库 > 环境变量 > 默认值；保存并应用后重启 Bot 与下载服务。
+- 设置页的大段说明已移除，统一放在使用引导页的 Local Bot API 章节。
+- 使用引导补充了 Web 配置入口说明。
+
 ## 1.1.1 文档与界面
 
 - 系统设置页新增「大文件 / Local Bot API Server」状态卡片：

@@ -1,6 +1,6 @@
 """GramDrive 版本信息（项目内唯一版本来源）。"""
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 __author__ = "ispace"
 __email__ = "kindom162@gmail.com"
 __github__ = "https://github.com/ispace-top"
@@ -10,6 +10,15 @@ __description__ = "基于 Telegram 的私有云存储与媒体中心"
 
 # 版本历史（仅保留里程碑版本）
 VERSION_HISTORY = [
+    {
+        "version": "1.1.2",
+        "date": "2026-12",
+        "changes": [
+            "系统设置页将 Local Bot API 配置迁入 Telegram 配置分组，作为可选参数提供 Web 配置",
+            "新增 Telegram API Base / File Base / Local Mode / 共享卷路径 / 单文件上限的数据库持久化",
+            "使用引导补充 Web 配置入口；设置页移除大段说明，统一指向引导页",
+        ],
+    },
     {
         "version": "1.1.1",
         "date": "2026-12",

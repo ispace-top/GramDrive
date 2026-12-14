@@ -38,6 +38,25 @@ def test_welcome_login_and_auth_flow(tmp_path, monkeypatch):
         assert app_config["telegram"]["local_mode"] is False
         assert app_config["telegram"]["max_file_size"] > 0
         assert app_config["telegram"]["api_base"].startswith("https://")
+        assert app_config["cfg"]["TELEGRAM_LOCAL_MODE"] is False
+        assert app_config["cfg"]["TELEGRAM_LOCAL_MAX_FILE_SIZE"] == 2 * 1024 * 1024 * 1024
+
+        saved = client.post(
+            "/api/app-config/save",
+            json={
+                "TELEGRAM_API_BASE": "http://telegram-bot-api:8081/bot",
+                "TELEGRAM_FILE_BASE": "http://telegram-bot-api:8081/file/bot",
+                "TELEGRAM_LOCAL_MODE": True,
+                "TELEGRAM_LOCAL_FILE_ROOT": "/var/lib/telegram-bot-api",
+                "TELEGRAM_LOCAL_FILE_MOUNT": "/var/lib/telegram-bot-api",
+                "TELEGRAM_LOCAL_MAX_FILE_SIZE": 1073741824,
+            },
+        )
+        assert saved.status_code == 200
+        saved_cfg = client.get("/api/app-config").json()["cfg"]
+        assert saved_cfg["TELEGRAM_LOCAL_MODE"] is True
+        assert saved_cfg["TELEGRAM_API_BASE"] == "http://telegram-bot-api:8081/bot"
+        assert saved_cfg["TELEGRAM_LOCAL_MAX_FILE_SIZE"] == 1073741824
 
         # 分享页：未知 ID 返回带模板的 404，而不是 500
         response = client.get("/share/unknown")

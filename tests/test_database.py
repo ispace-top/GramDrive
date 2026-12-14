@@ -129,6 +129,12 @@ def test_settings_roundtrip_keeps_disabled_auto_download(db):
             "AUTO_DOWNLOAD_ENABLED": False,
             "DOWNLOAD_MAX_RETRIES": 7,
             "DOWNLOAD_THREADS": 6,
+            "TELEGRAM_API_BASE": "http://telegram-bot-api:8081/bot",
+            "TELEGRAM_FILE_BASE": "http://telegram-bot-api:8081/file/bot",
+            "TELEGRAM_LOCAL_MODE": True,
+            "TELEGRAM_LOCAL_FILE_ROOT": "/var/lib/telegram-bot-api",
+            "TELEGRAM_LOCAL_FILE_MOUNT": "/var/lib/telegram-bot-api",
+            "TELEGRAM_LOCAL_MAX_FILE_SIZE": 1073741824,
         }
     )
     db.save_app_settings_to_db(settings)
@@ -137,6 +143,9 @@ def test_settings_roundtrip_keeps_disabled_auto_download(db):
     assert stored["AUTO_DOWNLOAD_ENABLED"] is False
     assert stored["DOWNLOAD_MAX_RETRIES"] == 7
     assert stored["DOWNLOAD_THREADS"] == 6
+    assert stored["TELEGRAM_LOCAL_MODE"] is True
+    assert stored["TELEGRAM_API_BASE"] == "http://telegram-bot-api:8081/bot"
+    assert stored["TELEGRAM_LOCAL_MAX_FILE_SIZE"] == 1073741824
 
     # 重新初始化不应覆盖用户的开关（历史 bug：启动时强制置为 1）
     db.init_db()

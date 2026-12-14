@@ -164,7 +164,7 @@
             <h3 style="font-size: 16px; margin: 24px 0 12px; color: var(--primary-color);">启用步骤</h3>
             <ol style="line-height: 1.9; color: var(--text-secondary); padding-left: 24px;">
                 <li>在 <a href="https://my.telegram.org/apps" target="_blank" rel="noopener" style="color: var(--primary-color);">my.telegram.org/apps</a> 创建一个应用，获取 <code>api_id</code> 和 <code>api_hash</code>。这是账号级 API 凭证，不是 BotFather 的 Bot Token。</li>
-                <li>在项目根目录的 <code>.env</code> 中加入：</li>
+                <li>在项目根目录的 <code>.env</code> 中加入（供 telegram-bot-api 容器使用）：</li>
             </ol>
             <pre style="background: var(--bg-surface-hover); padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 13px;">TELEGRAM_API_ID=123456
 TELEGRAM_API_HASH=your_api_hash</pre>
@@ -175,6 +175,11 @@ TELEGRAM_API_HASH=your_api_hash</pre>
             <p style="line-height: 1.8; color: var(--text-secondary);">
                 该命令会启动 <code>telegram-bot-api</code> 容器，并与 GramDrive 共享
                 <code>telegram-bot-api-data</code> 卷。Local Bot API Server 的 8081 端口不会暴露到宿主机。
+            </p>
+            <p style="line-height: 1.8; color: var(--text-secondary);">
+                也可以启动后进入 <a href="/settings" style="color: var(--primary-color);">系统设置 → Telegram 配置 → 可选：Local Bot API Server</a>，
+                填写 API Base / File Base、勾选“启用 Local Bot API 模式”，并设置共享卷的根目录与挂载目录。
+                其中 <code>TELEGRAM_API_ID</code> 和 <code>TELEGRAM_API_HASH</code> 仍属于 telegram-bot-api 容器配置，需要在 <code>.env</code> 中提供。
             </p>
 
             <h3 style="font-size: 16px; margin: 24px 0 12px; color: var(--primary-color);">验证方式</h3>

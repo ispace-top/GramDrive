@@ -72,6 +72,12 @@ _SETTINGS_COLUMN_MIGRATIONS: dict[str, str] = {
     "download_threads": "INTEGER DEFAULT 3",
     "download_polling_interval": "INTEGER DEFAULT 60",
     "download_max_retries": f"INTEGER DEFAULT {DEFAULT_MAX_RETRIES}",
+    "telegram_api_base": "TEXT",
+    "telegram_file_base": "TEXT",
+    "telegram_local_mode": "INTEGER",
+    "telegram_local_file_root": "TEXT",
+    "telegram_local_file_mount": "TEXT",
+    "telegram_local_max_file_size": "INTEGER",
 }
 
 
@@ -161,7 +167,13 @@ def init_db() -> None:
                     download_min_size INTEGER DEFAULT 0,
                     download_threads INTEGER DEFAULT 3,
                     download_polling_interval INTEGER DEFAULT 60,
-                    download_max_retries INTEGER DEFAULT 5
+                    download_max_retries INTEGER DEFAULT 5,
+                    telegram_api_base TEXT,
+                    telegram_file_base TEXT,
+                    telegram_local_mode INTEGER,
+                    telegram_local_file_root TEXT,
+                    telegram_local_file_mount TEXT,
+                    telegram_local_max_file_size INTEGER
                 );
                 """
             )
@@ -485,7 +497,10 @@ def get_app_settings_from_db() -> dict:
             SELECT bot_token, channel_name, pass_word, picgo_api_key, base_url,
                    auto_download_enabled, download_dir, download_file_types,
                    download_max_size, download_min_size, download_threads,
-                   download_polling_interval, download_max_retries
+                   download_polling_interval, download_max_retries,
+                   telegram_api_base, telegram_file_base, telegram_local_mode,
+                   telegram_local_file_root, telegram_local_file_mount,
+                   telegram_local_max_file_size
             FROM app_settings WHERE id = 1
             """
         )
@@ -507,6 +522,12 @@ def get_app_settings_from_db() -> dict:
             "DOWNLOAD_THREADS": row[10] if row[10] is not None else 3,
             "DOWNLOAD_POLLING_INTERVAL": row[11] if row[11] is not None else 60,
             "DOWNLOAD_MAX_RETRIES": (row[12] if row[12] is not None else DEFAULT_MAX_RETRIES),
+            "TELEGRAM_API_BASE": row[13],
+            "TELEGRAM_FILE_BASE": row[14],
+            "TELEGRAM_LOCAL_MODE": bool(row[15]) if row[15] is not None else None,
+            "TELEGRAM_LOCAL_FILE_ROOT": row[16],
+            "TELEGRAM_LOCAL_FILE_MOUNT": row[17],
+            "TELEGRAM_LOCAL_MAX_FILE_SIZE": row[18],
         }
     finally:
         conn.close()
@@ -531,7 +552,10 @@ def save_app_settings_to_db(payload: dict) -> None:
                 SET bot_token = ?, channel_name = ?, pass_word = ?, picgo_api_key = ?, base_url = ?,
                     auto_download_enabled = ?, download_dir = ?, download_file_types = ?,
                     download_max_size = ?, download_min_size = ?, download_threads = ?,
-                    download_polling_interval = ?, download_max_retries = ?
+                    download_polling_interval = ?, download_max_retries = ?,
+                    telegram_api_base = ?, telegram_file_base = ?, telegram_local_mode = ?,
+                    telegram_local_file_root = ?, telegram_local_file_mount = ?,
+                    telegram_local_max_file_size = ?
                 WHERE id = 1
                 """,
                 (
@@ -554,6 +578,18 @@ def save_app_settings_to_db(payload: dict) -> None:
                     payload.get("DOWNLOAD_MAX_RETRIES")
                     if payload.get("DOWNLOAD_MAX_RETRIES") is not None
                     else DEFAULT_MAX_RETRIES,
+                    norm(payload.get("TELEGRAM_API_BASE")),
+                    norm(payload.get("TELEGRAM_FILE_BASE")),
+                    (
+                        None
+                        if payload.get("TELEGRAM_LOCAL_MODE") is None
+                        else 1
+                        if payload.get("TELEGRAM_LOCAL_MODE")
+                        else 0
+                    ),
+                    norm(payload.get("TELEGRAM_LOCAL_FILE_ROOT")),
+                    norm(payload.get("TELEGRAM_LOCAL_FILE_MOUNT")),
+                    payload.get("TELEGRAM_LOCAL_MAX_FILE_SIZE"),
                 ),
             )
             conn.commit()
@@ -579,6 +615,12 @@ def reset_app_settings_in_db() -> None:
             "DOWNLOAD_THREADS": 3,
             "DOWNLOAD_POLLING_INTERVAL": 60,
             "DOWNLOAD_MAX_RETRIES": DEFAULT_MAX_RETRIES,
+            "TELEGRAM_API_BASE": None,
+            "TELEGRAM_FILE_BASE": None,
+            "TELEGRAM_LOCAL_MODE": None,
+            "TELEGRAM_LOCAL_FILE_ROOT": None,
+            "TELEGRAM_LOCAL_FILE_MOUNT": None,
+            "TELEGRAM_LOCAL_MAX_FILE_SIZE": None,
         }
     )
     logger.info("【数据库】应用设置已重置")

@@ -699,6 +699,12 @@ Before committing:
 
 ---
 
+## What's New in 1.1.2
+
+- The Settings → Telegram group now exposes optional Local Bot API Server fields: API base, File base, local mode toggle, local file root/mount and per-file limit (MB).
+- These values are stored in the database with precedence **database > environment > defaults**; “Save & Apply” restarts the bot and downloader.
+- Long explanatory text was removed from Settings and consolidated in the Guide's Local Bot API section.
+
 ## What's New in 1.1.1
 
 - The Settings page now shows a **Large files / Local Bot API Server** status card: current API mode, per-file limit, API/File base URLs and shared-volume paths, plus setup steps and the restart command.

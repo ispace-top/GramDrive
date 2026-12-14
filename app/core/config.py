@@ -133,6 +133,36 @@ def get_app_settings(*, force_refresh: bool = False) -> dict[str, Any]:
         ),
         "BASE_URL": (db_settings.get("BASE_URL") or env.BASE_URL or "").strip()
         or "http://127.0.0.1:8000",
+        "TELEGRAM_API_BASE": (
+            db_settings.get("TELEGRAM_API_BASE") or env.TELEGRAM_API_BASE or ""
+        ).strip()
+        or None,
+        "TELEGRAM_FILE_BASE": (
+            db_settings.get("TELEGRAM_FILE_BASE") or env.TELEGRAM_FILE_BASE or ""
+        ).strip()
+        or None,
+        "TELEGRAM_LOCAL_MODE": (
+            bool(db_settings["TELEGRAM_LOCAL_MODE"])
+            if db_settings.get("TELEGRAM_LOCAL_MODE") is not None
+            else bool(env.TELEGRAM_LOCAL_MODE)
+        ),
+        "TELEGRAM_LOCAL_FILE_ROOT": (
+            db_settings.get("TELEGRAM_LOCAL_FILE_ROOT")
+            or env.TELEGRAM_LOCAL_FILE_ROOT
+            or ""
+        ).strip()
+        or None,
+        "TELEGRAM_LOCAL_FILE_MOUNT": (
+            db_settings.get("TELEGRAM_LOCAL_FILE_MOUNT")
+            or env.TELEGRAM_LOCAL_FILE_MOUNT
+            or ""
+        ).strip()
+        or None,
+        "TELEGRAM_LOCAL_MAX_FILE_SIZE": (
+            db_settings["TELEGRAM_LOCAL_MAX_FILE_SIZE"]
+            if db_settings.get("TELEGRAM_LOCAL_MAX_FILE_SIZE") is not None
+            else env.TELEGRAM_LOCAL_MAX_FILE_SIZE
+        ),
     }
 
     _settings_cache = (now, merged)
@@ -156,17 +186,17 @@ def get_telegram_endpoint_config() -> dict[str, Any]:
     默认使用官方云 API；设置 ``TELEGRAM_LOCAL_MODE=true`` 后切换到
     Local Bot API Server，并允许读取服务器本地文件（最大默认 2GB）。
     """
-    env = get_settings()
-    local_mode = bool(env.TELEGRAM_LOCAL_MODE)
+    current = get_app_settings()
+    local_mode = bool(current.get("TELEGRAM_LOCAL_MODE"))
 
-    api_base = (env.TELEGRAM_API_BASE or "").strip() or None
-    file_base = (env.TELEGRAM_FILE_BASE or "").strip() or None
+    api_base = current.get("TELEGRAM_API_BASE")
+    file_base = current.get("TELEGRAM_FILE_BASE")
     if local_mode:
         api_base = api_base or "http://127.0.0.1:8081/bot"
         file_base = file_base or "http://127.0.0.1:8081/file/bot"
 
-    local_root = (env.TELEGRAM_LOCAL_FILE_ROOT or "").strip() or None
-    local_mount = (env.TELEGRAM_LOCAL_FILE_MOUNT or "").strip() or None
+    local_root = current.get("TELEGRAM_LOCAL_FILE_ROOT")
+    local_mount = current.get("TELEGRAM_LOCAL_FILE_MOUNT")
 
     return {
         "api_base": api_base,
@@ -174,5 +204,7 @@ def get_telegram_endpoint_config() -> dict[str, Any]:
         "local_mode": local_mode,
         "local_file_root": local_root,
         "local_file_mount": local_mount or local_root,
-        "local_max_size": int(env.TELEGRAM_LOCAL_MAX_FILE_SIZE or 2 * 1024 * 1024 * 1024),
+        "local_max_size": int(
+            current.get("TELEGRAM_LOCAL_MAX_FILE_SIZE") or 2 * 1024 * 1024 * 1024
+        ),
     }
