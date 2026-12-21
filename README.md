@@ -16,8 +16,24 @@
 
 ---
 
+## 📸 界面预览
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/files.png" width="420" alt="文件管理"><br/><sub>文件管理：分类、搜索、批量操作</sub></td>
+    <td align="center"><img src="docs/screenshots/image-host.png" width="420" alt="图床模式"><br/><sub>图床模式：缩略图与一键复制直链</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/downloads.png" width="420" alt="下载管理"><br/><sub>下载管理：自动同步到本地</sub></td>
+    <td align="center"><img src="docs/screenshots/stats.png" width="420" alt="数据统计"><br/><sub>数据统计：容量与下载概览</sub></td>
+  </tr>
+</table>
+
+---
+
 ## 目录
 
+- [界面预览](#-界面预览)
 - [项目简介](#项目简介)
 - [核心特性](#核心特性)
 - [技术架构](#技术架构)

@@ -16,8 +16,24 @@
 
 ---
 
+## 📸 Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/files.png" width="420" alt="File manager"><br/><sub>File manager: categories, search, batch actions</sub></td>
+    <td align="center"><img src="docs/screenshots/image-host.png" width="420" alt="Image hosting"><br/><sub>Image host: thumbnails and one-click direct links</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/downloads.png" width="420" alt="Download manager"><br/><sub>Download manager: automatic local sync</sub></td>
+    <td align="center"><img src="docs/screenshots/stats.png" width="420" alt="Statistics"><br/><sub>Statistics: storage and downloads at a glance</sub></td>
+  </tr>
+</table>
+
+---
+
 ## Contents
 
+- [Screenshots](#-screenshots)
 - [Overview](#overview)
 - [Features](#features)
 - [Architecture](#architecture)
