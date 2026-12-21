@@ -8,6 +8,7 @@
     <img src="https://img.shields.io/badge/python-3.11%2B-blue?style=flat-square" alt="Python">
     <a href="https://hub.docker.com/r/wapedkj/gramdrive"><img src="https://img.shields.io/docker/pulls/wapedkj/gramdrive?style=flat-square" alt="Docker Pulls"></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/ispace-top/GramDrive?style=flat-square" alt="License"></a>
+    <a href="https://github.com/ispace-top/GramDrive/stargazers"><img src="https://img.shields.io/github/stars/ispace-top/GramDrive?style=flat-square&color=e8b44c" alt="Stars"></a>
     <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey?style=flat-square" alt="Platform">
   </p>
 
@@ -948,6 +949,12 @@ locust -f scripts/locustfile.py --host http://127.0.0.1:8000
 ### 许可
 
 [MIT License](LICENSE) © 2025 justhil · 2026 ispace
+
+---
+
+<p align="center">
+  如果 GramDrive 帮到了你，欢迎点一个 ⭐ <a href="https://github.com/ispace-top/GramDrive/stargazers">Star</a>，或把问题与建议发到 <a href="https://github.com/ispace-top/GramDrive/issues">Issues</a>。
+</p>
 
 ---
 

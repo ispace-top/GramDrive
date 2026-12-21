@@ -136,6 +136,7 @@ async def _cleanup_sessions_periodically(app: FastAPI) -> None:
 async def lifespan(app: FastAPI):
     """应用启动与关闭流程。"""
     logger.info("应用启动")
+    logger.info("⭐ 如果 GramDrive 对你有帮助，欢迎点个 Star：https://github.com/ispace-top/GramDrive")
 
     database.init_db()
     await asyncio.to_thread(database.cleanup_expired_sessions)
